@@ -15,7 +15,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    name: 单元测试
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: swift test --package-path Packages/AgentCore
+
   build:
+    name: 编译和启动检查
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -25,10 +34,6 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
-          swift --version
-
-      - name: 单元测试
-        run: swift test --package-path Packages/AgentCore
 
       - name: 编译 app
         run: ./scripts/build.sh
