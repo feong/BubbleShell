@@ -75,15 +75,22 @@ jobs:
 
       - name: 启动 app 检查一遍
         env:
-          SCREENSHOT: ${{ runner.temp }}/screenshot.png
-        run: ./scripts/smoke-test.sh
+          SCREENSHOT: ${{ runner.temp }}/screenshots/0-first-launch.png
+        run: |
+          mkdir -p "$RUNNER_TEMP/screenshots"
+          ./scripts/smoke-test.sh
 
-      - name: 保存启动后的截图
+      # 截图只用来看界面，截不成不算失败。
+      - name: 逐页截图
+        continue-on-error: true
+        run: ./scripts/screenshots.sh "$RUNNER_TEMP/screenshots"
+
+      - name: 保存截图
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: screenshot-${{ matrix.os }}
-          path: ${{ runner.temp }}/screenshot.png
+          name: screenshots-${{ matrix.os }}
+          path: ${{ runner.temp }}/screenshots
           if-no-files-found: ignore
 
   # 推送 v 开头的标签时，前面都通过了才发布。
