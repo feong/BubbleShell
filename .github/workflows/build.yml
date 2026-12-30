@@ -75,22 +75,15 @@ jobs:
 
       - name: 启动 app 检查一遍
         env:
-          SCREENSHOT: ${{ runner.temp }}/screenshots/0-first-launch.png
-        run: |
-          mkdir -p "$RUNNER_TEMP/screenshots"
-          ./scripts/smoke-test.sh
+          SCREENSHOT: ${{ runner.temp }}/screenshot.png
+        run: ./scripts/smoke-test.sh
 
-      # 截图只用来看界面，截不成不算失败。
-      - name: 逐页截图
-        continue-on-error: true
-        run: ./scripts/screenshots.sh "$RUNNER_TEMP/screenshots"
-
-      - name: 保存截图
+      - name: 保存启动后的截图
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: screenshots-${{ matrix.os }}
-          path: ${{ runner.temp }}/screenshots
+          name: screenshot-${{ matrix.os }}
+          path: ${{ runner.temp }}/screenshot.png
           if-no-files-found: ignore
 
   # 推送 v 开头的标签时，前面都通过了才发布。
@@ -128,3 +121,14 @@ jobs:
           case "$TAG" in v0.*) options+=(--prerelease) ;; esac
           gh release create "$TAG" dist/BubbleShell.zip dist/BubbleShell.zip.sha256 \
             --title "BubbleShell ${TAG#v}" --notes-file notes.md --verify-tag "${options[@]}"
+
+      # 不带登录信息，和普通用户一样从公开地址下载。
+      - name: 核对能下载
+        env:
+          BASE: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}
+        run: |
+          mkdir -p check && cd check
+          curl -fsSL --retry 5 --retry-all-errors -O "$BASE/BubbleShell.zip" -O "$BASE/BubbleShell.zip.sha256"
+          sha256sum -c BubbleShell.zip.sha256
+          cmp BubbleShell.zip ../dist/BubbleShell.zip
+          unzip -tq BubbleShell.zip

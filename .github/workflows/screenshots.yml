@@ -1,0 +1,42 @@
+name: 更新界面截图
+
+# 只能手动运行：编译一次，逐页截图，放到 screenshots 分支，挑好的再放进说明里。
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: 在哪种机器上截
+        default: macos-26-intel
+        type: choice
+        options: [macos-26-intel, macos-26, macos-15-intel]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    name: 截图（${{ inputs.os }}）
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - run: ./scripts/build.sh
+
+      - run: ./scripts/screenshots.sh "$RUNNER_TEMP/screenshots"
+
+      - name: 放到 screenshots 分支
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/screenshots"
+          git init -q -b screenshots
+          git add .
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit -qm "界面截图（${{ inputs.os }}，${GITHUB_SHA::7}）"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots
