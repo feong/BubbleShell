@@ -47,7 +47,7 @@ public struct DueTask: Equatable, Sendable {
     public var wasMissed: Bool
 }
 
-public actor Scheduler {
+public actor TaskScheduler {
     private struct Stored: Codable {
         var nextID: Int
         var tasks: [ScheduledTask]

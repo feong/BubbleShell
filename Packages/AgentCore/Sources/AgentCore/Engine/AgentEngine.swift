@@ -41,7 +41,7 @@ public actor AgentEngine {
         public var runner: ProcessRunning
         public var jobs: JobManager
         public var scripts: ScriptLibrary
-        public var scheduler: Scheduler
+        public var scheduler: TaskScheduler
         public var system: SystemInspecting
         public var history: HistoryStore
         public var makeLLM: @Sendable (LLMConfiguration) throws -> LLMClient
@@ -49,7 +49,7 @@ public actor AgentEngine {
 
         public init(
             source: MessageSource, gateway: MessageGateway, runner: ProcessRunning, jobs: JobManager,
-            scripts: ScriptLibrary, scheduler: Scheduler, system: SystemInspecting, history: HistoryStore,
+            scripts: ScriptLibrary, scheduler: TaskScheduler, system: SystemInspecting, history: HistoryStore,
             makeLLM: @escaping @Sendable (LLMConfiguration) throws -> LLMClient, cursorFile: URL?
         ) {
             self.source = source

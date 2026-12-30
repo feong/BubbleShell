@@ -73,7 +73,7 @@ struct Harness {
     let sender = FakeSender()
     let runner = FakeRunner()
     let llm = FakeLLM()
-    let scheduler = Scheduler(file: nil)
+    let scheduler = TaskScheduler(file: nil)
     let history = HistoryStore(file: nil)
     let gateway: MessageGateway
     let engine: AgentEngine

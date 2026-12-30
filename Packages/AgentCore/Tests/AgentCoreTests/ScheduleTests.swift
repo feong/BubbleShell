@@ -45,7 +45,7 @@ final class ScheduleTests: XCTestCase {
     }
 
     func testDueTasksAndMissedTasks() async throws {
-        let scheduler = Scheduler(file: nil, calendar: calendar)
+        let scheduler = TaskScheduler(file: nil, calendar: calendar)
         let now = date("2027-01-01 10:00")
         _ = try await scheduler.add(owner: "a", chatGUID: nil, action: "一次", spec: .once(now.addingTimeInterval(60)), now: now)
         _ = try await scheduler.add(owner: "a", chatGUID: nil, action: "循环", spec: .every(seconds: 60), now: now)
@@ -65,7 +65,7 @@ final class ScheduleTests: XCTestCase {
     }
 
     func testOwnersOnlySeeTheirOwnTasks() async throws {
-        let scheduler = Scheduler(file: nil)
+        let scheduler = TaskScheduler(file: nil)
         let task = try await scheduler.add(owner: "a", chatGUID: nil, action: "x", spec: .every(seconds: 60))
         let others = await scheduler.list(owner: "b")
         XCTAssertTrue(others.isEmpty)
@@ -78,10 +78,10 @@ final class ScheduleTests: XCTestCase {
     func testTasksSurviveRestart() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
-        let first = Scheduler(file: file)
+        let first = TaskScheduler(file: file)
         _ = try await first.add(owner: "a", chatGUID: "c", action: "/status", spec: .cron(try CronExpression("0 9 * * *")))
         _ = try await first.add(owner: "a", chatGUID: nil, action: "喝水", spec: .every(seconds: 3600))
-        let second = Scheduler(file: file)
+        let second = TaskScheduler(file: file)
         try await second.load()
         let restored = await second.list()
         XCTAssertEqual(restored.map(\.action), ["/status", "喝水"])
@@ -90,7 +90,7 @@ final class ScheduleTests: XCTestCase {
     }
 
     func testPausedTasksDoNotRun() async throws {
-        let scheduler = Scheduler(file: nil)
+        let scheduler = TaskScheduler(file: nil)
         let now = Date()
         let task = try await scheduler.add(owner: "a", chatGUID: nil, action: "x", spec: .every(seconds: 60), now: now)
         _ = try await scheduler.setPaused(true, id: task.id)

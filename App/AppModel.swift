@@ -54,7 +54,7 @@ final class AppModel: ObservableObject {
     let history: HistoryStore
     private let secrets: SecretStoring
     private let jobManager: JobManager
-    private let scheduler: Scheduler
+    private let scheduler: TaskScheduler
     private let sender: AppleScriptMessageSender
     private let gateway: MessageGateway
     private let engine: AgentEngine
@@ -92,7 +92,7 @@ final class AppModel: ObservableObject {
         let database = ChatDatabase()
         let sender = AppleScriptMessageSender(runner: runner, outgoingDirectory: paths.outgoingDirectory)
         let gateway = MessageGateway(sender: sender, source: database)
-        let scheduler = Scheduler(file: paths.scheduleFile)
+        let scheduler = TaskScheduler(file: paths.scheduleFile)
         let library = ScriptLibrary(directory: paths.scriptsDirectory)
         let router = APIRouter(configuration: configuration, secrets: secrets, gateway: gateway, history: history)
 
