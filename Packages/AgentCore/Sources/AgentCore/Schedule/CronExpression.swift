@@ -40,7 +40,7 @@ public struct CronExpression: Equatable, Hashable, Sendable, Codable {
         if weekdays.count == 7 { return "每天 \(clock)" }
         if weekdays == [1, 2, 3, 4, 5] { return "周一到周五 \(clock)" }
         let names = [(1, "一"), (2, "二"), (3, "三"), (4, "四"), (5, "五"), (6, "六"), (0, "日")]
-            .filter { weekdays.contains($0.0) }.map(\.1)
+            .filter { weekdays.contains($0.0) }.map { $0.1 }
         return "每周\(names.joined(separator: "、")) \(clock)"
     }
 
