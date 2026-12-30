@@ -211,7 +211,11 @@ public actor AgentEngine {
     /// 执行在 app 窗口里输入的一行，写法和手机上一样。progress 在命令跑得久时收到"还在运行"。
     public func runFromWindow(_ line: String, progress: @escaping @Sendable (String) -> Void = { _ in }) async -> String {
         let command = CommandParser(fixSmartPunctuation: configuration.shell.fixSmartPunctuation).parse(line)
-        return await runFromWindow(command, progress: progress)
+        let answer = await runFromWindow(command, progress: progress)
+        if command.needsWindowRecord {
+            await deps.history.record(.command, peer: Self.localUser.name, line, detail: answer)
+        }
+        return answer
     }
 
     public func runFromWindow(_ command: Command, progress: @escaping @Sendable (String) -> Void = { _ in }) async -> String {
@@ -596,4 +600,17 @@ public actor AgentEngine {
 public struct TaskError: LocalizedError, Equatable {
     public let message: String
     public var errorDescription: String? { message }
+}
+
+private extension Command {
+    /// 在窗口里执行时要不要另记一条历史。命令、脚本和大模型在执行时已经记过，帮助之类的不用记。
+    var needsWindowRecord: Bool {
+        switch self {
+        case .status, .apps, .addresses, .top, .listScripts, .listJobs, .killJob,
+             .listTasks, .pauseTask, .resumeTask, .deleteTask:
+            return true
+        case .shell, .runScript, .ask, .plainText, .schedule, .help, .resetConversation, .more, .invalid:
+            return false
+        }
+    }
 }

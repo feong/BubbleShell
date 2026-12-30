@@ -10,6 +10,7 @@ struct HistoryPage: View {
     @State private var search = ""
     @State private var entries: [HistoryEntry] = []
     @State private var hasMore = false
+    @State private var hasLoaded = false
     @State private var selection: HistoryEntry.ID?
     @State private var isConfirmingClear = false
 
@@ -43,8 +44,8 @@ struct HistoryPage: View {
             Text("消息、命令和结果的记录都会删除，不能恢复。定时任务和设置不受影响。")
         }
         .task(id: Query(category: category, search: search, revision: model.historyRevision)) {
-            // 打字时等停下来再查。
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            // 打字时等停下来再查，刚打开这一页时马上查。
+            if hasLoaded { try? await Task.sleep(nanoseconds: 150_000_000) }
             guard !Task.isCancelled else { return }
             await reload()
         }
@@ -69,7 +70,7 @@ struct HistoryPage: View {
             }
         }
         .overlay {
-            if entries.isEmpty {
+            if hasLoaded, entries.isEmpty {
                 Text(search.isEmpty && category == .all ? "还没有历史。" : "没有符合条件的历史。").foregroundStyle(.secondary)
             }
         }
@@ -89,6 +90,7 @@ struct HistoryPage: View {
         let loaded = await model.history.entries(in: category, matching: search, limit: wanted + 1)
         entries = Array(loaded.prefix(wanted))
         hasMore = loaded.count > wanted
+        hasLoaded = true
     }
 
     private func loadMore() async {

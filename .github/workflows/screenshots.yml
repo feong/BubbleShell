@@ -27,6 +27,9 @@ jobs:
 
       - run: ./scripts/build.sh
 
+      - name: 给机器起个普通的名字
+        run: sudo scutil --set ComputerName "Mac mini"
+
       - run: ./scripts/screenshots.sh "$RUNNER_TEMP/screenshots"
 
       - name: 放到 screenshots 分支

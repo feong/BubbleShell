@@ -33,6 +33,8 @@ struct OverviewPage: View {
             ) {
                 Button("打开系统设置") { model.openPrivacySettings("Privacy_AllFiles") }
             }
+        } else if model.engineStatus.lastPoll == nil {
+            StatusRow(level: .idle, title: "读取消息", detail: "正在检查。") { EmptyView() }
         } else {
             StatusRow(level: .good, title: "读取消息", detail: "能读到“信息”里的新消息。") { EmptyView() }
         }

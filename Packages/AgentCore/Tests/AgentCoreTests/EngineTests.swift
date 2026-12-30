@@ -220,6 +220,16 @@ final class EngineTests: XCTestCase {
 
     // MARK: 历史
 
+    func testWindowQueriesAreRecordedOnce() async throws {
+        let harness = try Harness()
+        _ = await harness.engine.runFromWindow("/status")
+        _ = await harness.engine.runFromWindow("/sh id")
+        _ = await harness.engine.runFromWindow("/help")
+        let entries = await harness.history.entries()
+        XCTAssertEqual(entries.map(\.text), ["id", "/status"])
+        XCTAssertEqual(entries.last?.detail, "状态正常")
+    }
+
     func testHistoryKeepsFullOutputEvenWhenReplyIsCut() async throws {
         let harness = try Harness()
         await harness.runner.setResult(ProcessResult(exitCode: 0, output: String(repeating: "x", count: 2000)))
