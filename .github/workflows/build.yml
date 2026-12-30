@@ -1,0 +1,54 @@
+name: 编译和测试
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: 工具版本
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: 单元测试
+        run: swift test --package-path Packages/AgentCore
+
+      - name: 编译 app
+        run: ./scripts/build.sh
+
+      - name: 启动 app 检查一遍
+        env:
+          SCREENSHOT: ${{ runner.temp }}/screenshot.png
+        run: ./scripts/smoke-test.sh
+
+      - name: 保存成品
+        uses: actions/upload-artifact@v7
+        with:
+          name: BubbleShell
+          path: dist/BubbleShell.zip
+          if-no-files-found: error
+
+      - name: 保存启动后的截图
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshot
+          path: ${{ runner.temp }}/screenshot.png
+          if-no-files-found: ignore
