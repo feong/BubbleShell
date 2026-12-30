@@ -17,7 +17,7 @@ trap 'kill "$PID" 2>/dev/null || true' EXIT
 
 fail() {
   echo "失败：$1"
-  cat "$WORK/stdout.log" "$WORK/activity.log" 2>/dev/null || true
+  cat "$WORK/stdout.log" 2>/dev/null || true
   exit 1
 }
 
@@ -34,6 +34,7 @@ done
 [ "$(status -X POST -d x "http://127.0.0.1:$PORT/hook/wrong")" = 401 ] || fail "令牌不对的 webhook 没有被拒绝"
 sleep 3
 kill -0 "$PID" 2>/dev/null || fail "app 运行中退出了"
+[ -s "$WORK/history.sqlite" ] || fail "没有写出历史文件"
 
 if [ -n "${SCREENSHOT:-}" ]; then screencapture -x "$SCREENSHOT" || echo "没能截图"; fi
 echo "通过：app 能启动，接口能应答，没有令牌的请求会被拒绝"

@@ -10,7 +10,7 @@ final class APITests: XCTestCase {
         configuration.api.defaultRecipient = Harness.owner
         change(&configuration)
         let gateway = MessageGateway(sender: sender, source: FakeMessageSource(), confirmationTimeout: 0.1, confirmationInterval: 0.02)
-        return APIRouter(configuration: configuration, secrets: secrets, gateway: gateway, log: ActivityLog(file: nil))
+        return APIRouter(configuration: configuration, secrets: secrets, gateway: gateway, history: HistoryStore(file: nil))
     }
 
     private func post(_ path: String, _ body: String, token: String? = nil, type: String = "application/json") -> HTTPRequest {
@@ -44,7 +44,7 @@ final class APITests: XCTestCase {
     func testEmptyStoredTokenNeverMatches() async {
         let router = APIRouter(
             configuration: Harness.configuration(), secrets: InMemorySecretStore(),
-            gateway: MessageGateway(sender: sender, source: FakeMessageSource()), log: ActivityLog(file: nil)
+            gateway: MessageGateway(sender: sender, source: FakeMessageSource()), history: HistoryStore(file: nil)
         )
         let response = await router.respond(to: post("/v1/messages", "{}", token: ""), remote: "10.0.0.2")
         XCTAssertEqual(response.status, 401)

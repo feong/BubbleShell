@@ -24,8 +24,6 @@
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
-	<key>LSUIElement</key>
-	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>用来通过“信息”发送回复，以及接口收到的消息。</string>
 	<key>NSLocalNetworkUsageDescription</key>

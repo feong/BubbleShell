@@ -19,8 +19,10 @@ final class EngineTests: XCTestCase {
         let commands = await harness.runner.requests
         XCTAssertTrue(sent.isEmpty)
         XCTAssertTrue(commands.isEmpty)
-        let blocked = await harness.log.recent().filter { $0.kind == .blocked }
+        let blocked = await harness.history.entries(in: .problems)
         XCTAssertEqual(blocked.count, 4)
+        // 别人发来的内容不留底。
+        XCTAssertFalse(blocked.contains { $0.text.contains("/sh id") || $0.detail != nil })
     }
 
     func testPermissionIsRequired() async throws {
@@ -164,6 +166,85 @@ final class EngineTests: XCTestCase {
         let sent = await harness.sender.sent
         XCTAssertTrue(requests.isEmpty)
         XCTAssertEqual(sent.count, 1)
+    }
+
+    func testSavingTaskFromTheWindow() async throws {
+        let harness = try Harness(configuration: Harness.configuration(permissions: [.query]))
+        let task = try await harness.engine.saveTask(id: nil, owner: Harness.owner, action: "/status", spec: .every(seconds: 60))
+        let changed = try await harness.engine.saveTask(id: task.id, owner: Harness.owner, action: "喝水", spec: .every(seconds: 120))
+        XCTAssertEqual(changed.id, task.id)
+        let tasks = await harness.scheduler.list()
+        XCTAssertEqual(tasks.map(\.action), ["喝水"])
+        XCTAssertEqual(tasks.map(\.spec), [.every(seconds: 120)])
+
+        for (owner, action) in [(Harness.owner, "/sh id"), ("+8613900139000", "/status"), (Harness.owner, "/nothing"), (Harness.owner, "/help")] {
+            do {
+                _ = try await harness.engine.saveTask(id: nil, owner: owner, action: action, spec: .every(seconds: 60))
+                XCTFail("不该保存成功：\(action)")
+            } catch { XCTAssertTrue(error is TaskError) }
+        }
+    }
+
+    func testRunTaskNowSendsResultAndKeepsSchedule() async throws {
+        let harness = try Harness()
+        let task = try await harness.engine.saveTask(id: nil, owner: Harness.owner, action: "/status", spec: .every(seconds: 3600))
+        await harness.engine.runTaskNow(task)
+        let texts = await harness.sender.texts
+        XCTAssertEqual(texts, ["定时任务 #1\n状态正常"])
+        let tasks = await harness.scheduler.list()
+        XCTAssertEqual(tasks, [task])
+    }
+
+    // MARK: 窗口里操作
+
+    func testWindowCommandsAnswerInPlaceAndSendNothing() async throws {
+        var configuration = Harness.configuration()
+        configuration.remoteControlEnabled = false
+        let harness = try Harness(configuration: configuration)
+        let status = await harness.engine.runFromWindow("/status")
+        XCTAssertEqual(status, "状态正常")
+        let output = await harness.engine.runFromWindow("/sh id")
+        XCTAssertEqual(output, "ok")
+        let schedule = await harness.engine.runFromWindow("/in 10m 关火")
+        XCTAssertTrue(schedule.contains("“定时任务”页"))
+        let sent = await harness.sender.sent
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    func testLongWindowOutputIsNotCut() async throws {
+        let harness = try Harness()
+        await harness.runner.setResult(ProcessResult(exitCode: 0, output: String(repeating: "x", count: 5000)))
+        let output = await harness.engine.runFromWindow("/sh cat big")
+        XCTAssertEqual(output.count, 5000)
+    }
+
+    // MARK: 历史
+
+    func testHistoryKeepsFullOutputEvenWhenReplyIsCut() async throws {
+        let harness = try Harness()
+        await harness.runner.setResult(ProcessResult(exitCode: 0, output: String(repeating: "x", count: 2000)))
+        await harness.engine.handle(Harness.message("/sh cat big"))
+        let commands = await harness.history.entries(in: .commands)
+        XCTAssertEqual(commands.map(\.text), ["cat big"])
+        XCTAssertEqual(commands.first?.detail?.count, 2000)
+        XCTAssertEqual(commands.first?.outcome, .success)
+        XCTAssertEqual(commands.first?.peer, "我")
+        let messages = await harness.history.entries(in: .messages)
+        XCTAssertEqual(messages.map(\.kind), [.sent, .received])
+    }
+
+    func testHistoryRecordsFailuresAndConversations() async throws {
+        var configuration = Harness.configuration()
+        configuration.llm.enabled = true
+        let harness = try Harness(configuration: configuration)
+        await harness.runner.setResult(ProcessResult(exitCode: 1, output: "no"))
+        await harness.engine.handle(Harness.message("/sh bad"))
+        await harness.engine.handle(Harness.message("你好"))
+        let command = await harness.history.entries(in: .commands).first
+        XCTAssertEqual(command?.outcome, .failed)
+        let conversation = await harness.history.entries(in: .ai).first
+        XCTAssertEqual(conversation?.text, "你好")
+        XCTAssertEqual(conversation?.detail, "回答：你好")
     }
 
     // MARK: 脚本

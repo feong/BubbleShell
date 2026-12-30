@@ -175,12 +175,14 @@ public struct AgentConfiguration: Codable, Equatable, Sendable {
     public var commandsPerMinute: Int = 30
     public var preventsSleep: Bool = true
     public var opensMessagesAtLaunch: Bool = true
+    /// 历史保留多少天，0 表示一直保留。
+    public var historyRetentionDays: Int = 90
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case remoteControlEnabled, contacts, shell, llm, api, pollIntervalSeconds, maxMessageAgeSeconds
-        case maxReplyCharacters, commandsPerMinute, preventsSleep, opensMessagesAtLaunch
+        case maxReplyCharacters, commandsPerMinute, preventsSleep, opensMessagesAtLaunch, historyRetentionDays
     }
 
     public init(from decoder: Decoder) throws {
@@ -197,6 +199,7 @@ public struct AgentConfiguration: Codable, Equatable, Sendable {
         commandsPerMinute = try c.decodeIfPresent(Int.self, forKey: .commandsPerMinute) ?? d.commandsPerMinute
         preventsSleep = try c.decodeIfPresent(Bool.self, forKey: .preventsSleep) ?? d.preventsSleep
         opensMessagesAtLaunch = try c.decodeIfPresent(Bool.self, forKey: .opensMessagesAtLaunch) ?? d.opensMessagesAtLaunch
+        historyRetentionDays = try c.decodeIfPresent(Int.self, forKey: .historyRetentionDays) ?? d.historyRetentionDays
     }
 
     /// 按发件地址找联系人，必须和白名单里的地址完全一致。

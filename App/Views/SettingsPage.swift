@@ -1,27 +1,12 @@
 import AgentCore
 import SwiftUI
 
-struct LogPage: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        Table(model.activity) {
-            TableColumn("时间") { Text($0.date.formatted(date: .numeric, time: .standard)) }.width(min: 130, ideal: 150)
-            TableColumn("类型") { Text($0.kind.title) }.width(50)
-            TableColumn("来自") { Text($0.peer ?? "") }.width(min: 80, ideal: 120)
-            TableColumn("内容") { Text($0.message).textSelection(.enabled).help($0.message) }
-        }
-        .overlay {
-            if model.activity.isEmpty { Text("还没有记录。").foregroundStyle(.secondary) }
-        }
-        .toolbar {
-            Button("在访达中显示记录文件") { NSWorkspace.shared.activateFileViewerSelecting([model.paths.logFile]) }
-        }
-    }
-}
-
 struct SettingsPage: View {
     @EnvironmentObject private var model: AppModel
+
+    private static let retentions: [(days: Int, title: String)] = [
+        (7, "7 天"), (30, "30 天"), (90, "90 天"), (365, "1 年"), (0, "一直保留")
+    ]
 
     private var shell: Binding<ShellConfiguration> { $model.configuration.shell }
 
@@ -31,6 +16,17 @@ struct SettingsPage: View {
                 Toggle("登录时打开", isOn: Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
                 Toggle("启动时在后台打开“信息”", isOn: $model.configuration.opensMessagesAtLaunch)
                 Toggle("防止 Mac 因空闲而睡眠", isOn: $model.configuration.preventsSleep)
+            }
+
+            Section {
+                Picker("历史保留多久", selection: $model.configuration.historyRetentionDays) {
+                    ForEach(Self.retentions, id: \.days) { Text($0.title).tag($0.days) }
+                }
+                .onChange(of: model.configuration.historyRetentionDays) { model.pruneHistory() }
+            } header: {
+                Text("历史")
+            } footer: {
+                Text("历史只存在这台 Mac 上，过期的会自动删除。总大小超过 200 MB 时，从最旧的开始删。")
             }
 
             Section {

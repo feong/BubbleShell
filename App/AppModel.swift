@@ -2,6 +2,7 @@ import AgentCore
 import AppKit
 import Combine
 import ServiceManagement
+import UniformTypeIdentifiers
 
 /// 界面和核心之间的连接：保存设置、启动各个部分、把状态搬到界面上。
 @MainActor
@@ -21,17 +22,38 @@ final class AppModel: ObservableObject {
     @Published private(set) var engineStatus = EngineStatus()
     @Published private(set) var serverState = HTTPServer.State.stopped
     @Published private(set) var messagesAccess = MessagesAccess.unknown
-    @Published private(set) var activity: [ActivityEntry] = []
+    /// 历史有变化就加一，历史页据此刷新。
+    @Published private(set) var historyRevision = 0
+    @Published private(set) var jobs: [JobInfo] = []
+    @Published private(set) var console: [ConsoleLine] = []
+    @Published private(set) var scriptRuns: [String: ScriptRun] = [:]
     @Published private(set) var tasks: [ScheduledTask] = []
     @Published private(set) var scripts: [ScriptInfo] = []
     @Published private(set) var apiToken = ""
     @Published private(set) var webhookToken = ""
     @Published private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
     @Published var alertMessage: String?
+    @Published var page: Page? = .overview
+    /// 不为 nil 时显示定时任务的编辑窗口。
+    @Published var taskEditor: TaskEditorState?
+
+    /// 控制台里的一行。
+    struct ConsoleLine: Identifiable, Equatable {
+        let id = UUID()
+        let isInput: Bool
+        let text: String
+    }
+
+    /// 从"脚本"页运行的结果。
+    struct ScriptRun: Equatable {
+        var isRunning: Bool
+        var output: String
+    }
 
     let paths: AppPaths
+    let history: HistoryStore
     private let secrets: SecretStoring
-    private let log: ActivityLog
+    private let jobManager: JobManager
     private let scheduler: Scheduler
     private let sender: AppleScriptMessageSender
     private let gateway: MessageGateway
@@ -65,18 +87,20 @@ final class AppModel: ObservableObject {
         let secrets = KeychainSecretStore(service: isCustomHome ? bundleID + ".test" : bundleID)
 
         let runner = SystemProcessRunner()
-        let log = ActivityLog(file: paths.logFile)
+        let history = HistoryStore(file: paths.historyFile)
+        let jobManager = JobManager(runner: runner)
         let database = ChatDatabase()
         let sender = AppleScriptMessageSender(runner: runner, outgoingDirectory: paths.outgoingDirectory)
         let gateway = MessageGateway(sender: sender, source: database)
         let scheduler = Scheduler(file: paths.scheduleFile)
         let library = ScriptLibrary(directory: paths.scriptsDirectory)
-        let router = APIRouter(configuration: configuration, secrets: secrets, gateway: gateway, log: log)
+        let router = APIRouter(configuration: configuration, secrets: secrets, gateway: gateway, history: history)
 
         self.paths = paths
         self.configuration = configuration
         self.secrets = secrets
-        self.log = log
+        self.history = history
+        self.jobManager = jobManager
         self.sender = sender
         self.gateway = gateway
         self.scheduler = scheduler
@@ -84,8 +108,8 @@ final class AppModel: ObservableObject {
         self.router = router
         self.server = HTTPServer(router: router)
         self.engine = AgentEngine(configuration: configuration, dependencies: .init(
-            source: database, gateway: gateway, runner: runner, jobs: JobManager(runner: runner),
-            scripts: library, scheduler: scheduler, system: SystemInspector(), log: log,
+            source: database, gateway: gateway, runner: runner, jobs: jobManager,
+            scripts: library, scheduler: scheduler, system: SystemInspector(), history: history,
             makeLLM: { try LLMClientFactory.make(configuration: $0, apiKey: secrets.secret(for: .llmAPIKey)) },
             cursorFile: paths.cursorFile
         ))
@@ -104,11 +128,12 @@ final class AppModel: ObservableObject {
         if configuration.opensMessagesAtLaunch { openMessagesInBackground() }
 
         Task {
-            await log.setObserver { entry in
-                Task { @MainActor in AppModel.shared.append(entry) }
+            await history.setObserver {
+                Task { @MainActor in AppModel.shared.historyChanged() }
             }
+            if let problem = await history.problem { alertMessage = problem }
             do { try await scheduler.load() } catch {
-                await log.record(.error, "读不出定时任务：\(error.localizedDescription)")
+                await history.record(.error, "读不出定时任务", detail: error.localizedDescription)
             }
             await engine.setStatusObserver { status in
                 Task { @MainActor in AppModel.shared.engineStatus = status }
@@ -116,17 +141,43 @@ final class AppModel: ObservableObject {
             server.setObserver { state in
                 Task { @MainActor in AppModel.shared.serverState = state }
             }
+            pruneHistoryRegularly()
             await engine.start()
             restartServer()
             await refreshTasks()
-            await log.record(.info, "已启动")
+            await history.record(.info, "已启动")
         }
     }
 
-    private func append(_ entry: ActivityEntry) {
-        activity.insert(entry, at: 0)
-        if activity.count > 500 { activity.removeLast(activity.count - 500) }
-        if entry.kind == .schedule { Task { await refreshTasks() } }
+    /// 短时间内连着来的变化合并成一次刷新。
+    private func historyChanged() {
+        guard historyRefresh == nil else { return }
+        historyRefresh = Task {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            historyRefresh = nil
+            historyRevision += 1
+            await refreshTasks()
+        }
+    }
+
+    private var historyRefresh: Task<Void, Never>?
+
+    /// 主窗口开着时一直跑，更新正在运行的命令。
+    func keepFresh() async {
+        while !Task.isCancelled {
+            let current = await jobManager.list()
+            if current != jobs { jobs = current }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+    }
+
+    private func pruneHistoryRegularly() {
+        Task {
+            while !Task.isCancelled {
+                await history.prune(keepingDays: configuration.historyRetentionDays)
+                try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+            }
+        }
     }
 
     private func openMessagesInBackground() {
@@ -282,13 +333,111 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
-    // MARK: 脚本和定时任务
+    // MARK: 控制台
+
+    /// 在窗口里执行一行指令，写法和手机上一样。
+    func submitConsole(_ line: String) {
+        let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        appendConsole(text, isInput: true)
+        Task {
+            let answer = await engine.runFromWindow(text) { progress in
+                Task { @MainActor in AppModel.shared.appendConsole(progress, isInput: false) }
+            }
+            appendConsole(answer, isInput: false)
+        }
+    }
+
+    private func appendConsole(_ text: String, isInput: Bool) {
+        console.append(ConsoleLine(isInput: isInput, text: text))
+        if console.count > 300 { console.removeFirst(console.count - 300) }
+    }
+
+    func clearConsole() { console = [] }
+
+    func stopJob(_ id: Int) {
+        Task { _ = await jobManager.kill(id) }
+    }
+
+    // MARK: 脚本
 
     func refreshScripts() { scripts = library.list() }
 
     func openScriptsFolder() { NSWorkspace.shared.open(paths.scriptsDirectory) }
 
-    func refreshTasks() async { tasks = await scheduler.list() }
+    func runScript(_ script: ScriptInfo, arguments: String) {
+        guard let list = ShellText.splitArguments(ShellText.undoSmartPunctuation(arguments)) else {
+            scriptRuns[script.id] = ScriptRun(isRunning: false, output: "参数里的引号没有配对。")
+            return
+        }
+        scriptRuns[script.id] = ScriptRun(isRunning: true, output: "")
+        Task {
+            let answer = await engine.runFromWindow(.runScript(name: script.fileName, arguments: list))
+            scriptRuns[script.id] = ScriptRun(isRunning: false, output: answer)
+        }
+    }
+
+    func createScript(named name: String) {
+        do {
+            let url = try library.create(named: name)
+            refreshScripts()
+            edit(url)
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    func importScripts(_ result: Result<[URL], Error>) {
+        do {
+            for url in try result.get() { try library.add(copying: url) }
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+        refreshScripts()
+    }
+
+    func editScript(_ script: ScriptInfo) { edit(script.url) }
+
+    /// 用系统默认的文本编辑器打开。直接打开脚本文件的话，有的类型会被终端拿去执行。
+    private func edit(_ url: URL) {
+        guard let editor = NSWorkspace.shared.urlForApplication(toOpen: .plainText) else {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            return
+        }
+        NSWorkspace.shared.open([url], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    func trashScript(_ script: ScriptInfo) {
+        do {
+            try FileManager.default.trashItem(at: script.url, resultingItemURL: nil)
+        } catch {
+            alertMessage = "没能移到废纸篓：\(error.localizedDescription)"
+        }
+        scriptRuns[script.id] = nil
+        refreshScripts()
+    }
+
+    // MARK: 定时任务
+
+    func refreshTasks() async {
+        let current = await scheduler.list()
+        if current != tasks { tasks = current }
+    }
+
+    /// 保存成功返回 nil，否则返回原因。
+    func saveTask(id: Int?, owner: String, action: ActionDraft, schedule: ScheduleDraft) async -> String? {
+        do {
+            _ = try await engine.saveTask(id: id, owner: owner, action: action.action(), spec: schedule.spec())
+            await refreshTasks()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func runTaskNow(_ task: ScheduledTask) {
+        Task { await engine.runTaskNow(task) }
+    }
 
     func setTask(_ task: ScheduledTask, paused: Bool) {
         Task {
@@ -305,4 +454,16 @@ final class AppModel: ObservableObject {
     }
 
     func contactName(for handle: String) -> String { configuration.contact(for: handle)?.name ?? handle }
+
+    // MARK: 历史
+
+    func pruneHistory() {
+        Task { await history.prune(keepingDays: configuration.historyRetentionDays) }
+    }
+}
+
+/// 定时任务的编辑窗口在改哪一个，nil 表示新建。
+struct TaskEditorState: Identifiable {
+    let id = UUID()
+    let task: ScheduledTask?
 }

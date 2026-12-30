@@ -18,12 +18,16 @@ public enum ScriptError: LocalizedError, Equatable {
     case notFound(String)
     case ambiguous(String)
     case notRunnable(String)
+    case badName(String)
+    case alreadyExists(String)
 
     public var errorDescription: String? {
         switch self {
         case .notFound(let name): return "没有叫“\(name)”的脚本。发 /scripts 看全部。"
         case .ambiguous(let name): return "有几个脚本都叫“\(name)”，请写上扩展名。"
         case .notRunnable(let name): return "“\(name)”没有执行权限，也不是认识的脚本类型。"
+        case .badName(let name): return "“\(name)”不能用作文件名。"
+        case .alreadyExists(let name): return "已经有叫“\(name)”的脚本了。"
         }
     }
 }
@@ -58,6 +62,40 @@ public struct ScriptLibrary: Sendable {
         guard let match = byStem.first else { throw ScriptError.notFound(name) }
         guard byStem.count == 1 else { throw ScriptError.ambiguous(name) }
         return match
+    }
+
+    /// 新建一个空脚本，没写扩展名就当作 .sh。返回文件位置，方便接着打开编辑。
+    public func create(named rawName: String) throws -> URL {
+        var name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains(":") else { throw ScriptError.badName(rawName) }
+        if (name as NSString).pathExtension.isEmpty { name += ".sh" }
+        let url = directory.appendingPathComponent(name)
+        guard !FileManager.default.fileExists(atPath: url.path) else { throw ScriptError.alreadyExists(name) }
+        guard FileManager.default.createFile(
+            atPath: url.path, contents: Data(Self.template(for: url.pathExtension.lowercased()).utf8),
+            attributes: [.posixPermissions: 0o700]
+        ) else { throw ScriptError.badName(name) }
+        return url
+    }
+
+    /// 把别处的脚本复制进来，原文件不动。
+    public func add(copying source: URL) throws {
+        let destination = directory.appendingPathComponent(source.lastPathComponent)
+        guard !FileManager.default.fileExists(atPath: destination.path) else {
+            throw ScriptError.alreadyExists(source.lastPathComponent)
+        }
+        try FileManager.default.copyItem(at: source, to: destination)
+    }
+
+    private static func template(for fileExtension: String) -> String {
+        switch fileExtension {
+        case "py": return "#!/usr/bin/env python3\n# 这一行会显示为脚本说明\nimport sys\n\nprint(\"你好\", *sys.argv[1:])\n"
+        case "rb": return "#!/usr/bin/env ruby\n# 这一行会显示为脚本说明\n\nputs \"你好 #{ARGV.join(\" \")}\"\n"
+        case "js", "mjs": return "#!/usr/bin/env node\n// 这一行会显示为脚本说明\n\nconsole.log(\"你好\", ...process.argv.slice(2));\n"
+        case "applescript": return "#!/usr/bin/osascript\n-- 这一行会显示为脚本说明\n\non run argv\n    return \"你好\"\nend run\n"
+        case "zsh": return "#!/bin/zsh\n# 这一行会显示为脚本说明\n\necho \"你好 $*\"\n"
+        default: return "#!/bin/bash\n# 这一行会显示为脚本说明\nset -euo pipefail\n\necho \"你好 $*\"\n"
+        }
     }
 
     /// 有执行权限的直接运行；没有的按扩展名选解释器。参数原样传给脚本，不经过 shell。

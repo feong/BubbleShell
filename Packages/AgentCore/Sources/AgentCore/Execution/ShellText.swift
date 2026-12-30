@@ -26,6 +26,14 @@ public enum ShellText {
         }))
     }
 
+    /// 含空格或引号的参数加上引号，splitArguments 能原样切回来。
+    public static func quote(_ argument: String) -> String {
+        let special: Set<Character> = ["\"", "'", "\\"]
+        guard argument.isEmpty || argument.contains(where: { $0.isWhitespace || special.contains($0) }) else { return argument }
+        let escaped = argument.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"\(escaped)\""
+    }
+
     /// 按空格切参数，支持单双引号和反斜杠。引号没有配对时返回 nil。
     public static func splitArguments(_ text: String) -> [String]? {
         var arguments: [String] = []

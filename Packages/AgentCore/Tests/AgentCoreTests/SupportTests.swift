@@ -27,6 +27,7 @@ final class SupportTests: XCTestCase {
         XCTAssertFalse(configuration.api.allowsAnyRecipient)
         XCTAssertFalse(configuration.llm.enabled)
         XCTAssertTrue(configuration.llm.model.isEmpty)
+        XCTAssertEqual(configuration.historyRetentionDays, 90)
     }
 
     func testTokens() {
@@ -46,16 +47,5 @@ final class SupportTests: XCTestCase {
         XCTAssertFalse(limiter.allow("a", limit: 1, now: now.addingTimeInterval(1)))
         XCTAssertTrue(limiter.allow("b", limit: 1, now: now))
         XCTAssertTrue(limiter.allow("a", limit: 1, now: now.addingTimeInterval(61)))
-    }
-
-    func testLogKeepsRecentEntriesAndWritesFile() async throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).log")
-        defer { try? FileManager.default.removeItem(at: file) }
-        let log = ActivityLog(file: file)
-        for number in 0..<3 { await log.record(.info, "第 \(number) 条") }
-        let recent = await log.recent()
-        XCTAssertEqual(recent.count, 3)
-        let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
-        XCTAssertEqual(lines.count, 3)
     }
 }

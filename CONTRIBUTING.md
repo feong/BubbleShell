@@ -1,6 +1,6 @@
 # 参与开发
 
-- 逻辑都在 `Packages/AgentCore`，界面在 `App`。新功能请把逻辑写进 AgentCore，并附上测试。
+- 逻辑都在 `Packages/AgentCore`，界面在 `App`，用 SwiftUI。新功能请把逻辑写进 AgentCore，并附上测试。
 - 跑测试：`swift test --package-path Packages/AgentCore`
 - 编译 app：`./scripts/build.sh`
 - 启动检查：`./scripts/smoke-test.sh`

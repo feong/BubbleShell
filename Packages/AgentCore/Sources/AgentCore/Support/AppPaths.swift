@@ -9,7 +9,7 @@ public struct AppPaths: Sendable {
     public var configurationFile: URL { root.appendingPathComponent("config.json") }
     public var scheduleFile: URL { root.appendingPathComponent("schedule.json") }
     public var cursorFile: URL { root.appendingPathComponent("cursor.json") }
-    public var logFile: URL { root.appendingPathComponent("activity.log") }
+    public var historyFile: URL { root.appendingPathComponent("history.sqlite") }
     public var scriptsDirectory: URL { root.appendingPathComponent("Scripts", isDirectory: true) }
     public var outgoingDirectory: URL { root.appendingPathComponent("Outgoing", isDirectory: true) }
 

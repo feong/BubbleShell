@@ -20,22 +20,14 @@ public enum ChatDatabaseError: LocalizedError, Equatable {
 /// 而按 ROWID 查询一次只要很短的时间。
 public actor ChatDatabase: MessageSource {
     private let path: String
-    private var handle: OpaquePointer?
-    private var openedFileID: UInt64?
+    private var opened: (database: SQLiteDatabase, fileID: UInt64?)?
 
     public init(path: String = AppPaths.messagesDatabase.path) { self.path = path }
-
-    deinit {
-        if let handle { sqlite3_close_v2(handle) }
-    }
 
     // MARK: 查询
 
     public func latestRowID() throws -> Int64 {
-        try withStatement("SELECT COALESCE(MAX(ROWID), 0) FROM message") { statement in
-            guard try step(statement) else { return 0 }
-            return sqlite3_column_int64(statement, 0)
-        }
+        try withDatabase { try $0.integer("SELECT COALESCE(MAX(ROWID), 0) FROM message") }
     }
 
     public func incomingMessages(after rowID: Int64, limit: Int = 50) throws -> MessageBatch {
@@ -51,43 +43,38 @@ public actor ChatDatabase: MessageSource {
         ORDER BY m.ROWID ASC
         LIMIT ?2
         """
-        return try withStatement(sql) { statement in
-            sqlite3_bind_int64(statement, 1, rowID)
-            sqlite3_bind_int(statement, 2, Int32(limit))
+        return try withDatabase { database in
             var batch = MessageBatch(messages: [], cursor: rowID)
-            while try step(statement) {
-                let row = sqlite3_column_int64(statement, 0)
-                let isOrdinaryIncoming = sqlite3_column_int(statement, 9) == 0
-                    && sqlite3_column_int(statement, 10) == 0
-                    && sqlite3_column_int(statement, 11) == 0
+            try database.forEach(sql, [.integer(rowID), .integer(Int64(limit))]) { row in
+                let id = row.integer(0)
+                let isOrdinaryIncoming = row.integer(9) == 0 && row.integer(10) == 0 && row.integer(11) == 0
                 guard isOrdinaryIncoming else {
-                    batch.cursor = row
-                    continue
+                    batch.cursor = id
+                    return true
                 }
 
-                let date = Self.date(from: sqlite3_column_int64(statement, 5))
-                let chatGUID = Self.string(statement, 7)
-                let rawSender = Self.string(statement, 6)
+                let date = Self.date(from: row.integer(5))
+                let chatGUID = row.text(7)
+                let sender = row.text(6)
                 // 系统先写消息，再把它挂到会话上。刚写进来还没挂好的，留到下一轮再读。
-                if chatGUID == nil || rawSender == nil, abs(date.timeIntervalSinceNow) < 10 { break }
+                if chatGUID == nil || sender == nil, abs(date.timeIntervalSinceNow) < 10 { return false }
 
-                batch.cursor = row
-                let stored = Self.string(statement, 2).map(MessageText.clean(_:)) ?? ""
-                let decoded = Self.data(statement, 3).flatMap(AttributedBodyDecoder.text(from:)).map(MessageText.clean(_:)) ?? ""
-                let text = stored.isEmpty ? decoded : stored
-                guard let sender = rawSender, !text.isEmpty else { continue }
-
-                batch.messages.append(IncomingMessage(
-                    rowID: row,
-                    guid: Self.string(statement, 1) ?? "row-\(row)",
-                    text: text,
-                    senderHandle: sender,
-                    service: Self.string(statement, 4) ?? "",
-                    date: date,
-                    chatGUID: chatGUID,
-                    // style 43 是群聊，45 是一对一。认不出来的按群聊处理，不执行。
-                    isGroup: sqlite3_column_int(statement, 8) != 45
-                ))
+                batch.cursor = id
+                let text = Self.body(text: row.text(2), attributed: row.blob(3))
+                if let senderHandle = sender, !text.isEmpty {
+                    batch.messages.append(IncomingMessage(
+                        rowID: id,
+                        guid: row.text(1) ?? "row-\(id)",
+                        text: text,
+                        senderHandle: senderHandle,
+                        service: row.text(4) ?? "",
+                        date: date,
+                        chatGUID: chatGUID,
+                        // style 43 是群聊，45 是一对一。认不出来的按群聊处理，不执行。
+                        isGroup: row.integer(8) != 45
+                    ))
+                }
+                return true
             }
             return batch
         }
@@ -106,99 +93,59 @@ public actor ChatDatabase: MessageSource {
         """
         let wantedText = MessageText.clean(text)
         let wantedRecipient = HandleNormalizer.normalize(recipient)
-        return try withStatement(sql) { statement in
-            sqlite3_bind_int64(statement, 1, rowID)
-            while try step(statement) {
-                let stored = Self.string(statement, 0).map(MessageText.clean(_:)) ?? ""
-                let decoded = Self.data(statement, 1).flatMap(AttributedBodyDecoder.text(from:)).map(MessageText.clean(_:)) ?? ""
-                guard (stored.isEmpty ? decoded : stored) == wantedText else { continue }
+        return try withDatabase { database in
+            var status = OutgoingStatus.notFound
+            try database.forEach(sql, [.integer(rowID)]) { row in
+                guard Self.body(text: row.text(0), attributed: row.blob(1)) == wantedText else { return true }
+                let addresses = [row.text(5), row.text(6)].compactMap { $0 }.compactMap(HandleNormalizer.normalize(_:))
+                guard addresses.isEmpty || addresses.contains(where: { $0 == wantedRecipient }) else { return true }
 
-                let addresses = [Self.string(statement, 5), Self.string(statement, 6)]
-                    .compactMap { $0 }
-                    .compactMap(HandleNormalizer.normalize(_:))
-                guard addresses.isEmpty || addresses.contains(where: { $0 == wantedRecipient }) else { continue }
-
-                let error = Int(sqlite3_column_int(statement, 2))
-                if error != 0 { return .failed(code: error) }
-                if sqlite3_column_int(statement, 4) != 0 { return .delivered }
-                return sqlite3_column_int(statement, 3) != 0 ? .sent : .pending
+                let error = Int(row.integer(2))
+                if error != 0 {
+                    status = .failed(code: error)
+                } else if row.integer(4) != 0 {
+                    status = .delivered
+                } else {
+                    status = row.integer(3) != 0 ? .sent : .pending
+                }
+                return false
             }
-            return .notFound
+            return status
         }
     }
 
     // MARK: 连接
 
-    private func openConnection() throws -> OpaquePointer {
+    private func withDatabase<Output>(_ body: (SQLiteDatabase) throws -> Output) throws -> Output {
+        do {
+            return try body(database())
+        } catch let error as SQLiteError {
+            // 下次重新打开，免得一直用着坏掉的连接。
+            opened = nil
+            // 没有权限时，有的系统版本能"打开"文件，到第一次查询才报错。
+            if [SQLITE_CANTOPEN, SQLITE_AUTH, SQLITE_PERM].contains(error.code) {
+                throw ChatDatabaseError.cannotOpen(error.message)
+            }
+            throw ChatDatabaseError.queryFailed(error.message)
+        }
+    }
+
+    private func database() throws -> SQLiteDatabase {
         let attributes = try? FileManager.default.attributesOfItem(atPath: path)
         let fileID = (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value
         // 数据库文件被换掉时（例如重置"信息"之后）要重新打开。
-        if let handle, fileID != nil, fileID == openedFileID { return handle }
-        close()
-
-        var pointer: OpaquePointer?
-        let status = sqlite3_open_v2(path, &pointer, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
-        guard status == SQLITE_OK, let opened = pointer else {
-            let detail = pointer.map { String(cString: sqlite3_errmsg($0)) } ?? "错误码 \(status)"
-            if let pointer { sqlite3_close_v2(pointer) }
-            throw ChatDatabaseError.cannotOpen(detail)
-        }
-        sqlite3_busy_timeout(opened, 2000)
-        handle = opened
-        openedFileID = fileID
-        return opened
-    }
-
-    private func close() {
-        if let handle { sqlite3_close_v2(handle) }
-        handle = nil
-        openedFileID = nil
-    }
-
-    private func withStatement<Output>(_ sql: String, _ body: (OpaquePointer) throws -> Output) throws -> Output {
-        let database = try openConnection()
-        var pointer: OpaquePointer?
-        guard sqlite3_prepare_v2(database, sql, -1, &pointer, nil) == SQLITE_OK, let statement = pointer else {
-            let detail = String(cString: sqlite3_errmsg(database))
-            let code = sqlite3_errcode(database)
-            close()
-            // 没有权限时，有的系统版本能"打开"文件，到第一次查询才报错。
-            if code == SQLITE_CANTOPEN || code == SQLITE_AUTH || code == SQLITE_PERM {
-                throw ChatDatabaseError.cannotOpen(detail)
-            }
-            throw ChatDatabaseError.queryFailed(detail)
-        }
-        do {
-            let output = try body(statement)
-            sqlite3_finalize(statement)
-            return output
-        } catch {
-            sqlite3_finalize(statement)
-            close()
-            throw error
-        }
-    }
-
-    private func step(_ statement: OpaquePointer) throws -> Bool {
-        switch sqlite3_step(statement) {
-        case SQLITE_ROW: return true
-        case SQLITE_DONE: return false
-        default:
-            let detail = sqlite3_db_handle(statement).map { String(cString: sqlite3_errmsg($0)) } ?? "未知错误"
-            throw ChatDatabaseError.queryFailed(detail)
-        }
+        if let current = opened, fileID != nil, fileID == current.fileID { return current.database }
+        let database = try SQLiteDatabase(path: path, mode: .readOnly)
+        opened = (database, fileID)
+        return database
     }
 
     // MARK: 取值
 
-    private static func string(_ statement: OpaquePointer, _ column: Int32) -> String? {
-        guard let pointer = sqlite3_column_text(statement, column) else { return nil }
-        return String(cString: pointer)
-    }
-
-    private static func data(_ statement: OpaquePointer, _ column: Int32) -> Data? {
-        guard let pointer = sqlite3_column_blob(statement, column) else { return nil }
-        return Data(bytes: pointer, count: Int(sqlite3_column_bytes(statement, column)))
+    private static func body(text: String?, attributed: Data?) -> String {
+        let stored = text.map(MessageText.clean(_:)) ?? ""
+        guard stored.isEmpty else { return stored }
+        return attributed.flatMap(AttributedBodyDecoder.text(from:)).map(MessageText.clean(_:)) ?? ""
     }
 
     /// 时间从 2001-01-01 算起，新系统用纳秒，很早的记录用秒。

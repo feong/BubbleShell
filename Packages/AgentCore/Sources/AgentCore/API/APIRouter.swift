@@ -29,14 +29,14 @@ public actor APIRouter {
     private var configuration: AgentConfiguration
     private let secrets: SecretStoring
     private let gateway: MessageGateway
-    private let log: ActivityLog
+    private let history: HistoryStore
     private var limiter = RateLimiter()
 
-    public init(configuration: AgentConfiguration, secrets: SecretStoring, gateway: MessageGateway, log: ActivityLog) {
+    public init(configuration: AgentConfiguration, secrets: SecretStoring, gateway: MessageGateway, history: HistoryStore) {
         self.configuration = configuration
         self.secrets = secrets
         self.gateway = gateway
-        self.log = log
+        self.history = history
     }
 
     public func update(_ configuration: AgentConfiguration) { self.configuration = configuration }
@@ -56,7 +56,7 @@ public actor APIRouter {
             return Self.error(429, "请求太频繁，请过一分钟再试", headers: ["Retry-After": "60"])
         }
         guard isAuthorized(request, isWebhook: isWebhook) else {
-            await log.record(.blocked, peer: remote, "接口令牌不对：\(isWebhook ? "/hook" : request.path)")
+            await history.record(.blocked, peer: remote, "接口令牌不对：\(isWebhook ? "/hook" : request.path)")
             return Self.error(401, "令牌不对", headers: ["WWW-Authenticate": "Bearer"])
         }
         guard request.method == "POST" else { return Self.error(405, "这个地址只接受 POST", headers: ["Allow": "POST"]) }
@@ -103,14 +103,15 @@ public actor APIRouter {
             return Self.error(400, "收件人格式不对，手机号要带国家码，例如 +8613800138000")
         }
         guard configuration.api.allowsAnyRecipient || configuration.contact(for: recipient) != nil else {
-            await log.record(.blocked, peer: remote, "接口想发给不在白名单里的 \(recipient)")
+            await history.record(.blocked, peer: remote, "接口想发给不在白名单里的 \(recipient)", detail: text)
             return Self.error(403, "收件人不在白名单里")
         }
 
         let receipt = await gateway.send(OutgoingMessage(recipient: recipient, text: text))
-        await log.record(
-            receipt.status == .failed ? .error : .api, peer: remote,
-            "发给 \(recipient)（\(receipt.status.rawValue)）：\(text)"
+        let name = configuration.contact(for: recipient)?.name ?? recipient
+        await history.record(
+            .api, peer: remote, text, detail: "发给 \(name)。" + (receipt.detail ?? ""),
+            outcome: receipt.status == .failed ? .failed : (receipt.status == .unconfirmed ? .noted : .success)
         )
         let result = SendResult(
             ok: receipt.status != .failed, status: receipt.status.rawValue, to: recipient, detail: receipt.detail

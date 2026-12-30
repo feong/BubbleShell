@@ -92,9 +92,25 @@ public actor Scheduler {
         return task
     }
 
+    /// 改内容或时间，下一次按新的安排重新算。没有这个编号就返回 nil。
+    public func update(
+        _ id: Int, owner: String, action: String, spec: ScheduleSpec, now: Date = Date()
+    ) throws -> ScheduledTask? {
+        guard let index = position(of: id, owner: nil) else { return nil }
+        guard let first = spec.firstRun(after: now, calendar: calendar) else { throw SchedulerError.neverRuns }
+        // 换了接收的人，原来的会话就不适用了。
+        if tasks[index].owner != owner { tasks[index].chatGUID = nil }
+        tasks[index].owner = owner
+        tasks[index].action = action
+        tasks[index].spec = spec
+        tasks[index].nextRun = first
+        try save()
+        return tasks[index]
+    }
+
     @discardableResult
     public func remove(_ id: Int, owner: String? = nil) throws -> ScheduledTask? {
-        guard let index = index(of: id, owner: owner) else { return nil }
+        guard let index = position(of: id, owner: owner) else { return nil }
         let removed = tasks.remove(at: index)
         try save()
         return removed
@@ -102,7 +118,7 @@ public actor Scheduler {
 
     @discardableResult
     public func setPaused(_ paused: Bool, id: Int, owner: String? = nil, now: Date = Date()) throws -> ScheduledTask? {
-        guard let index = index(of: id, owner: owner) else { return nil }
+        guard let index = position(of: id, owner: owner) else { return nil }
         tasks[index].isPaused = paused
         // 恢复时重新排下一次，暂停期间错过的不补。
         if !paused {
@@ -136,7 +152,7 @@ public actor Scheduler {
         return due
     }
 
-    private func index(of id: Int, owner: String?) -> Int? {
+    private func position(of id: Int, owner: String?) -> Int? {
         tasks.firstIndex { $0.id == id && (owner == nil || $0.owner == owner) }
     }
 

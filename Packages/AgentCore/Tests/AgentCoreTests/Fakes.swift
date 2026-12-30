@@ -74,7 +74,7 @@ struct Harness {
     let runner = FakeRunner()
     let llm = FakeLLM()
     let scheduler = Scheduler(file: nil)
-    let log = ActivityLog(file: nil)
+    let history = HistoryStore(file: nil)
     let gateway: MessageGateway
     let engine: AgentEngine
     let scripts: URL
@@ -94,7 +94,7 @@ struct Harness {
         let llm = self.llm
         engine = AgentEngine(configuration: configuration, dependencies: .init(
             source: source, gateway: gateway, runner: runner, jobs: JobManager(runner: runner),
-            scripts: ScriptLibrary(directory: scripts), scheduler: scheduler, system: FakeSystem(), log: log,
+            scripts: ScriptLibrary(directory: scripts), scheduler: scheduler, system: FakeSystem(), history: history,
             makeLLM: { _ in llm }, cursorFile: nil
         ))
     }
