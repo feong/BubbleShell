@@ -6,12 +6,18 @@ on:
     inputs:
       os:
         description: 在哪种机器上截
-        default: macos-26-intel
+        default: macos-26
         type: choice
-        options: [macos-26-intel, macos-26, macos-15-intel]
+        # 不用 Intel 的机器：macos-26-intel 上系统的图标服务常常没有回应，弹提醒会卡住；
+        # macos-15-intel 的虚拟显卡画不了图表，任何用 Swift Charts 的程序都会退出。
+        options: [macos-26, macos-15]
 
 permissions:
   contents: read
+
+concurrency:
+  group: screenshots-${{ inputs.os }}
+  cancel-in-progress: true
 
 jobs:
   screenshots:
@@ -25,12 +31,29 @@ jobs:
         with:
           persist-credentials: false
 
-      - run: ./scripts/build.sh
+      # 代码没变就用上次编译好的，只改截图脚本时不用重新编译。
+      - uses: actions/cache/restore@v5
+        id: app
+        with:
+          path: dist
+          key: app-${{ hashFiles('App/**', 'Packages/**', 'Config/**', 'BubbleShell.xcodeproj/**', 'scripts/build.sh') }}
+
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: ./scripts/build.sh
+
+      - if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: dist
+          key: ${{ steps.app.outputs.cache-primary-key }}
 
       - name: 给机器起个普通的名字
         run: sudo scutil --set ComputerName "Mac mini"
 
       - run: ./scripts/screenshots.sh "$RUNNER_TEMP/screenshots"
+
+      - name: 走一遍授权引导
+        run: ./scripts/guide-test.sh "$RUNNER_TEMP/screenshots"
 
       - name: 放到 screenshots 分支
         if: always()

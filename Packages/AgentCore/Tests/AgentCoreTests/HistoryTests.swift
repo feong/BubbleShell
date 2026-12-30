@@ -12,142 +12,92 @@ final class HistoryTests: XCTestCase {
 
     func testSurvivesRestart() async throws {
         let first = HistoryStore(file: file)
-        await first.record(.received, peer: "我", "/sh df", date: Date(timeIntervalSince1970: 1_800_000_000))
-        let id = await first.record(.command, peer: "我", "df", outcome: .running)
-        await first.finish(id, detail: "很长的\n完整输出", outcome: .success, duration: 1.5)
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let run = await first.begin("a.sh", origin: .message, person: "我", outcome: .waiting, date: date)
+        await first.note(.received, "备份", person: "我", in: run)
+        await first.start(run, arguments: "照片 7")
+        await first.finish(run, output: "很长的\n完整输出", outcome: .success, duration: 1.5)
+        await first.note(.sent, "完成", person: "我", in: run, problem: "没有网络")
+        await first.log(.blocked, "不在白名单里", person: "+8613900139000")
 
         let second = HistoryStore(file: file)
-        let entries = await second.entries()
-        XCTAssertEqual(entries.map(\.text), ["df", "/sh df"])
-        XCTAssertEqual(entries[0].detail, "很长的\n完整输出")
-        XCTAssertEqual(entries[0].outcome, .success)
-        XCTAssertEqual(entries[0].duration, 1.5)
-        XCTAssertEqual(entries[1].date, Date(timeIntervalSince1970: 1_800_000_000))
-        XCTAssertNil(entries[1].detail)
+        let runs = await second.runs(of: "a.sh")
+        XCTAssertEqual(runs, [RunRecord(
+            id: run, date: date, script: "a.sh", origin: .message, person: "我", arguments: "照片 7",
+            output: "很长的\n完整输出", outcome: .success, duration: 1.5
+        )])
+        let messages = await second.messages(in: run)
+        XCTAssertEqual(messages.map(\.direction), [.received, .sent])
+        XCTAssertEqual(messages.map(\.problem), [nil, "没有网络"])
+        let events = await second.events([.blocked])
+        XCTAssertEqual(events.map(\.person), ["+8613900139000"])
         let problem = await second.problem
         XCTAssertNil(problem)
-    }
-
-    func testUnfinishedCommandsAreMarkedAfterRestart() async {
-        await HistoryStore(file: file).record(.command, "sleep 100", outcome: .running)
-        let entries = await HistoryStore(file: file).entries()
-        XCTAssertEqual(entries.map(\.outcome), [.stopped])
-    }
-
-    func testFileIsPrivate() async throws {
-        await HistoryStore(file: file).record(.info, "x")
         let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
         XCTAssertEqual(mode?.intValue, 0o600)
     }
 
-    func testCategories() async {
-        let store = HistoryStore(file: nil)
-        for kind in HistoryEntry.Kind.allCases { await store.record(kind, kind.rawValue) }
-        let expected: [HistoryCategory: Set<String>] = [
-            .messages: ["received", "sent"], .commands: ["command", "script"], .schedule: ["schedule"],
-            .ai: ["ai"], .api: ["api"], .problems: ["blocked", "error"]
-        ]
-        for (category, kinds) in expected {
-            let found = await store.entries(in: category)
-            XCTAssertEqual(Set(found.map(\.text)), kinds)
-        }
-        let all = await store.entries()
-        XCTAssertEqual(all.count, HistoryEntry.Kind.allCases.count)
+    func testUnfinishedRunsAreMarkedAfterRestart() async {
+        let first = HistoryStore(file: file)
+        await first.begin("a.sh", origin: .manual, outcome: .running)
+        await first.begin("a.sh", origin: .schedule, outcome: .waiting)
+        let runs = await HistoryStore(file: file).runs(of: "a.sh")
+        XCTAssertEqual(runs.map(\.outcome), [.stopped, .stopped])
     }
 
-    func testSearchLooksEverywhereAndTreatsSymbolsLiterally() async {
+    func testLatestRunsAndRenaming() async {
         let store = HistoryStore(file: nil)
-        await store.record(.command, peer: "我", "df -h", detail: "磁盘还剩 50% 空间")
-        await store.record(.command, peer: "小明", "uptime", detail: "up 3 days")
-        await store.record(.sent, peer: "我", "it's a_b \\ done")
-        func find(_ text: String, in category: HistoryCategory = .all) async -> [String] {
-            await store.entries(in: category, matching: text).map(\.text)
-        }
-        let byOutput = await find("磁盘")
-        XCTAssertEqual(byOutput, ["df -h"])
-        let byPeer = await find("小明")
-        XCTAssertEqual(byPeer, ["uptime"])
-        let twoWords = await find("空间 df")
-        XCTAssertEqual(twoWords, ["df -h"])
-        let percent = await find("50%")
-        XCTAssertEqual(percent, ["df -h"])
-        let onlyPercent = await find("%")
-        XCTAssertEqual(onlyPercent, ["df -h"])
-        let underscore = await find("a_b")
-        XCTAssertEqual(underscore, ["it's a_b \\ done"])
-        let backslash = await find("\\")
-        XCTAssertEqual(backslash, ["it's a_b \\ done"])
-        let injection = await find("' OR 1=1 --")
-        XCTAssertEqual(injection, [])
-        let filtered = await find("我", in: .messages)
-        XCTAssertEqual(filtered, ["it's a_b \\ done"])
+        await store.begin("a.sh", origin: .manual, outcome: .success)
+        await store.begin("a.sh", origin: .manual, outcome: .failed)
+        await store.begin("b.sh", origin: .manual, outcome: .success)
+        await store.rename("a.sh", to: "c.sh")
+        let latest = await store.latestRuns()
+        XCTAssertEqual(latest.mapValues(\.outcome), ["c.sh": .failed, "b.sh": .success])
     }
 
-    func testPaging() async {
-        let store = HistoryStore(file: nil)
-        for number in 1...25 { await store.record(.info, "\(number)") }
-        let first = await store.entries(limit: 10)
-        XCTAssertEqual(first.map(\.text), (16...25).reversed().map(String.init))
-        let second = await store.entries(before: first.last?.id, limit: 10)
-        XCTAssertEqual(second.map(\.text), (6...15).reversed().map(String.init))
-        let third = await store.entries(before: second.last?.id, limit: 10)
-        XCTAssertEqual(third.count, 5)
-    }
-
-    func testDeleteAndClear() async throws {
+    func testClearingRemovesTheMessagesToo() async throws {
         let store = HistoryStore(file: file)
         let secret = "只此一条的秘密内容"
-        let id = await store.record(.command, "a", detail: secret)
-        await store.record(.command, "b", detail: secret)
-        await store.delete(id)
-        let left = await store.entries()
-        XCTAssertEqual(left.map(\.text), ["b"])
-        await store.clear()
-        let none = await store.entries()
-        XCTAssertTrue(none.isEmpty)
+        let run = await store.begin("a.sh", origin: .message, outcome: .success, output: secret)
+        await store.note(.received, secret, person: "我", in: run)
+        await store.begin("b.sh", origin: .manual, outcome: .success)
+        await store.clear(runsOf: "a.sh")
+        let messages = await store.messages(in: run)
+        XCTAssertTrue(messages.isEmpty)
+        let left = await store.runs(of: "b.sh")
+        XCTAssertEqual(left.count, 1)
         // 清空后，文件里也找不到原来的内容。
         let data = try Data(contentsOf: file)
         XCTAssertNil(data.range(of: Data(secret.utf8)))
     }
 
-    func testPruneByAge() async {
-        let store = HistoryStore(file: nil)
-        let now = Date()
-        await store.record(.info, "旧", date: now.addingTimeInterval(-91 * 86400))
-        await store.record(.info, "新", date: now.addingTimeInterval(-89 * 86400))
-        await store.prune(keepingDays: 0, now: now)
-        let untouched = await store.entries()
-        XCTAssertEqual(untouched.count, 2)
-        await store.prune(keepingDays: 90, now: now)
-        let left = await store.entries()
-        XCTAssertEqual(left.map(\.text), ["新"])
-    }
-
-    func testPruneBySizeDropsTheOldestFirst() async {
+    func testPruneByAgeAndSize() async {
         let store = HistoryStore(file: nil, maximumBytes: 400_000)
-        for number in 1...1000 { await store.record(.command, "\(number)", detail: String(repeating: "x", count: 1000)) }
-        await store.prune(keepingDays: 0)
-        let left = await store.entries(limit: 2000)
-        XCTAssertLessThan(left.count, 1000)
-        XCTAssertGreaterThan(left.count, 0)
-        XCTAssertEqual(left.first?.text, "1000")
-    }
+        let now = Date()
+        await store.begin("a.sh", origin: .manual, outcome: .success, date: now.addingTimeInterval(-91 * 86400))
+        await store.log(.error, "旧", date: now.addingTimeInterval(-91 * 86400))
+        await store.prune(keepingDays: 0, now: now)
+        var runs = await store.runs(of: "a.sh")
+        XCTAssertEqual(runs.count, 1)
+        await store.prune(keepingDays: 90, now: now)
+        runs = await store.runs(of: "a.sh")
+        let events = await store.events()
+        XCTAssertTrue(runs.isEmpty && events.isEmpty)
 
-    func testObserverHearsAboutChanges() async {
-        let store = HistoryStore(file: nil)
-        let changed = expectation(description: "收到变化")
-        changed.expectedFulfillmentCount = 2
-        await store.setObserver { changed.fulfill() }
-        let id = await store.record(.info, "x")
-        await store.delete(id)
-        await fulfillment(of: [changed], timeout: 5)
+        for number in 1...1000 {
+            await store.begin("a.sh", origin: .manual, arguments: "\(number)", outcome: .success, output: String(repeating: "x", count: 1000))
+        }
+        await store.prune(keepingDays: 0)
+        runs = await store.runs(of: "a.sh", limit: 2000)
+        XCTAssertLessThan(runs.count, 1000)
+        XCTAssertEqual(runs.first?.arguments, "1000")
     }
 
     func testUnusableFileFallsBackAndSaysSo() async {
         let store = HistoryStore(file: URL(fileURLWithPath: "/nonexistent/history.sqlite"))
-        await store.record(.info, "x")
-        let entries = await store.entries()
-        XCTAssertEqual(entries.count, 1)
+        await store.begin("a.sh", origin: .manual)
+        let runs = await store.runs(of: "a.sh")
+        XCTAssertEqual(runs.count, 1)
         let problem = await store.problem
         XCTAssertNotNil(problem)
     }

@@ -26,20 +26,20 @@ public actor APIRouter {
 
     public static let maxTextCharacters = 5000
 
-    private var configuration: AgentConfiguration
+    private var settings: AppSettings
     private let secrets: SecretStoring
-    private let gateway: MessageGateway
+    private let messenger: Messenger
     private let history: HistoryStore
     private var limiter = RateLimiter()
 
-    public init(configuration: AgentConfiguration, secrets: SecretStoring, gateway: MessageGateway, history: HistoryStore) {
-        self.configuration = configuration
+    public init(settings: AppSettings, secrets: SecretStoring, messenger: Messenger, history: HistoryStore) {
+        self.settings = settings
         self.secrets = secrets
-        self.gateway = gateway
+        self.messenger = messenger
         self.history = history
     }
 
-    public func update(_ configuration: AgentConfiguration) { self.configuration = configuration }
+    public func update(_ settings: AppSettings) { self.settings = settings }
 
     /// remote 是来访地址的文字形式，用来限速和记录。
     public func respond(to request: HTTPRequest, remote: String, now: Date = Date()) async -> HTTPResponse {
@@ -52,11 +52,11 @@ public actor APIRouter {
         guard isWebhook || request.path == "/v1/messages" else { return Self.error(404, "没有这个地址") }
 
         // 猜令牌也算次数，猜错太多次就先挡住。
-        guard limiter.allow("remote:\(remote)", limit: max(1, configuration.api.requestsPerMinute), now: now) else {
+        guard limiter.allow("remote:\(remote)", limit: max(1, settings.api.requestsPerMinute), now: now) else {
             return Self.error(429, "请求太频繁，请过一分钟再试", headers: ["Retry-After": "60"])
         }
         guard isAuthorized(request, isWebhook: isWebhook) else {
-            await history.record(.blocked, peer: remote, "接口令牌不对：\(isWebhook ? "/hook" : request.path)")
+            await history.log(.blocked, "接口令牌不对：\(isWebhook ? "/hook" : request.path)", person: remote)
             return Self.error(401, "令牌不对", headers: ["WWW-Authenticate": "Bearer"])
         }
         guard request.method == "POST" else { return Self.error(405, "这个地址只接受 POST", headers: ["Allow": "POST"]) }
@@ -81,7 +81,7 @@ public actor APIRouter {
             return Self.error(400, "内容要是 JSON，例如 {\"to\": \"+8613800138000\", \"text\": \"你好\"}")
         }
         let to = body.to?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return await deliver(body.text ?? "", to: to.isEmpty ? configuration.api.defaultRecipient : to, remote: remote)
+        return await deliver(body.text ?? "", to: to.isEmpty ? settings.api.defaultRecipient : to, remote: remote)
     }
 
     /// webhook 只能发给默认收件人，请求里写了别的收件人也不理会。
@@ -89,7 +89,7 @@ public actor APIRouter {
         guard let text = WebhookBody.text(from: request) else {
             return Self.error(400, "没找到要发的文字。可以发纯文本，或带 text、message、content、title、body 字段的 JSON 或表单")
         }
-        return await deliver(text, to: configuration.api.defaultRecipient, remote: remote)
+        return await deliver(text, to: settings.api.defaultRecipient, remote: remote)
     }
 
     private func deliver(_ rawText: String, to rawRecipient: String, remote: String) async -> HTTPResponse {
@@ -102,17 +102,15 @@ public actor APIRouter {
         guard let recipient = HandleNormalizer.normalize(rawRecipient) else {
             return Self.error(400, "收件人格式不对，手机号要带国家码，例如 +8613800138000")
         }
-        guard configuration.api.allowsAnyRecipient || configuration.contact(for: recipient) != nil else {
-            await history.record(.blocked, peer: remote, "接口想发给不在白名单里的 \(recipient)", detail: text)
+        guard settings.api.allowsAnyRecipient || settings.contact(for: recipient) != nil else {
+            await history.log(.blocked, "接口想发给不在白名单里的 \(recipient)：\(text)", person: remote)
             return Self.error(403, "收件人不在白名单里")
         }
 
-        let receipt = await gateway.send(OutgoingMessage(recipient: recipient, text: text))
-        let name = configuration.contact(for: recipient)?.name ?? recipient
-        await history.record(
-            .api, peer: remote, text, detail: "发给 \(name)。" + (receipt.detail ?? ""),
-            outcome: receipt.status == .failed ? .failed : (receipt.status == .unconfirmed ? .noted : .success)
-        )
+        let receipt = await messenger.send(text, to: recipient)
+        let name = settings.contact(for: recipient)?.name ?? recipient
+        let problem = receipt.status == .failed ? "没发出去，\(receipt.detail ?? "")。" : ""
+        await history.log(.api, "\(problem)发给 \(name)：\(text)", person: remote)
         let result = SendResult(
             ok: receipt.status != .failed, status: receipt.status.rawValue, to: recipient, detail: receipt.detail
         )

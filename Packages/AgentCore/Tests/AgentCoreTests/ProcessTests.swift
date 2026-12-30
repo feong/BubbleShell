@@ -58,27 +58,36 @@ final class ProcessTests: XCTestCase {
         } catch {}
     }
 
-    func testJobsCanBeListedAndKilled() async throws {
-        let jobs = JobManager(runner: runner)
-        let job = try await jobs.start(title: "睡觉", owner: "a", limit: 1, request: shell("sleep 30"))
-        do {
-            _ = try await jobs.start(title: "再来", owner: "a", limit: 1, request: shell("true"))
-            XCTFail("应该超出上限")
-        } catch { XCTAssertEqual(error as? JobError, .tooMany(1)) }
-        let running = await jobs.list()
-        XCTAssertEqual(running.map(\.title), ["睡觉"])
-        _ = await jobs.kill(job.id)
-        let result = try await job.task.value
-        XCTAssertEqual(result.ending, .cancelled)
-        let left = await jobs.list()
-        XCTAssertTrue(left.isEmpty)
+    func testInputReachesTheProgramAndErrorsStaySeparate() async throws {
+        let big = String(repeating: "一行\n", count: 50_000)
+        var request = shell("cat; echo 警告 >&2", maxOutputBytes: 5_000_000)
+        request.input = Data(big.utf8)
+        request.separatesErrors = true
+        let result = try await runner.run(request)
+        XCTAssertEqual(result.output, big)
+        XCTAssertEqual(result.errorOutput, "警告\n")
+        // 命令不读输入也不会卡住。
+        request = shell("true")
+        request.input = Data(big.utf8)
+        let ignored = try await runner.run(request)
+        XCTAssertEqual(ignored.exitCode, 0)
     }
 
-    func testSystemInspectorReadsRealValues() async {
-        let summary = await SystemInspector().summary()
-        XCTAssertTrue(summary.contains("macOS"))
-        XCTAssertTrue(summary.contains("内存："))
-        XCTAssertTrue(summary.contains("磁盘："))
-        XCTAssertTrue(NetworkInterfaces.current().contains { $0.address == "127.0.0.1" && $0.maskBytes == [255, 0, 0, 0] })
+    func testWaitingForAnAnswerDoesNotCountAsRunning() async throws {
+        let clock = RunClock()
+        var request = shell("sleep 1.5; echo 完成", timeout: 1)
+        request.clock = clock
+        clock.pause()
+        let task = Task { try await self.runner.run(request) }
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        clock.resume()
+        let result = try await task.value
+        XCTAssertEqual(result.output, "完成\n")
+        XCTAssertEqual(result.ending, .exited)
+    }
+
+    func testZeroMeansNoTimeLimit() async throws {
+        let result = try await runner.run(shell("sleep 0.5; echo 完成", timeout: 0))
+        XCTAssertEqual(result.output, "完成\n")
     }
 }

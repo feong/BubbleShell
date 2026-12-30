@@ -2,12 +2,17 @@ import Foundation
 import SQLite3
 
 public enum ChatDatabaseError: LocalizedError, Equatable {
-    /// 打不开，几乎都是因为没有"完全磁盘访问权限"。
+    /// 系统不让读，要用户授权。
+    case noPermission
+    /// 文件不存在，这台 Mac 还没用过"信息"。
+    case notFound
     case cannotOpen(String)
     case queryFailed(String)
 
     public var errorDescription: String? {
         switch self {
+        case .noPermission: return "系统还不允许 BubbleShell 读取“信息”。"
+        case .notFound: return "这台 Mac 上还没有“信息”的记录。请先打开“信息”，登录给这台 Mac 用的账号。"
         case .cannotOpen(let detail): return "打不开“信息”的数据库：\(detail)"
         case .queryFailed(let detail): return "读取“信息”的数据库出错：\(detail)"
         }
@@ -124,7 +129,11 @@ public actor ChatDatabase: MessageSource {
             opened = nil
             // 没有权限时，有的系统版本能"打开"文件，到第一次查询才报错。
             if [SQLITE_CANTOPEN, SQLITE_AUTH, SQLITE_PERM].contains(error.code) {
-                throw ChatDatabaseError.cannotOpen(error.message)
+                switch FileAccess.check(path) {
+                case .denied: throw ChatDatabaseError.noPermission
+                case .missing: throw ChatDatabaseError.notFound
+                case .readable, .failed: throw ChatDatabaseError.cannotOpen(error.message)
+                }
             }
             throw ChatDatabaseError.queryFailed(error.message)
         }

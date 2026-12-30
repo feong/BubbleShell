@@ -11,24 +11,6 @@ final class DraftTests: XCTestCase {
     /// 2027-01-01 12:00，北京时间，星期五。
     private let now = Date(timeIntervalSince1970: 1_798_776_000)
 
-    func testActionsRoundTrip() throws {
-        for action in ["喝水", "/sh df -h | tail -1", "/run 备份.sh", "/run \"我的 脚本.sh\" a \"b c\"", "/status", "/ip", "/ai 今天星期几"] {
-            XCTAssertEqual(try ActionDraft(action: action).action(), action)
-        }
-    }
-
-    func testActionProblems() {
-        var draft = ActionDraft()
-        XCTAssertThrowsError(try draft.action())
-        draft.text = "/sh rm"
-        XCTAssertThrowsError(try draft.action())
-        draft.kind = .script
-        XCTAssertThrowsError(try draft.action())
-        draft.scriptName = "a.sh"
-        draft.scriptArguments = "\"没配对"
-        XCTAssertThrowsError(try draft.action())
-    }
-
     func testQuotingSurvivesSplitting() {
         let arguments = ["a", "", "b c", "it's", "say \"hi\"", "back\\slash", "中文 空格"]
         XCTAssertEqual(ShellText.splitArguments(arguments.map(ShellText.quote(_:)).joined(separator: " ")), arguments)
@@ -88,5 +70,9 @@ final class DraftTests: XCTestCase {
         try library.add(copying: outside)
         XCTAssertEqual(library.list().count, 2)
         XCTAssertThrowsError(try library.add(copying: outside))
+
+        XCTAssertEqual(try library.rename(library.find("备份"), to: "夜间备份"), "夜间备份.sh")
+        XCTAssertThrowsError(try library.rename(library.find("夜间备份"), to: outside.lastPathComponent))
+        XCTAssertThrowsError(try library.rename(library.find("夜间备份"), to: "../x"))
     }
 }

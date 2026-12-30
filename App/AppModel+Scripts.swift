@@ -1,0 +1,168 @@
+import AgentCore
+import AppKit
+import SwiftUI
+
+/// 主窗口上弹出的、和脚本有关的几种表单。
+enum ScriptSheet: Identifiable {
+    case new(NewScriptKind)
+    case rename(ScriptInfo)
+    case schedule(script: String, ScriptSchedule?)
+
+    var id: String {
+        switch self {
+        case .new(let kind): return "new-\(kind.rawValue)"
+        case .rename(let script): return "rename-\(script.fileName)"
+        case .schedule(let script, let schedule): return "schedule-\(script)-\(schedule?.id.uuidString ?? "")"
+        }
+    }
+}
+
+enum NewScriptKind: String { case plain, card }
+
+/// 新建、改名、删除、编辑脚本，都只能在这台 Mac 上做。
+extension AppModel {
+    func showScript(_ name: String) {
+        refreshScripts()
+        selectedScript = name
+        page = .scripts
+    }
+
+    func askForNewScript(_ kind: NewScriptKind) { scriptSheet = .new(kind) }
+
+    /// 成功返回 nil，否则返回原因。
+    func createScript(named name: String, kind: NewScriptKind) -> String? {
+        do {
+            let url = try core.library.create(named: name, content: kind == .card ? LibraryScript.cardTemplate : nil)
+            refreshScripts()
+            showScript(url.lastPathComponent)
+            if kind == .card { settings.setOnPanel(url.lastPathComponent, true) }
+            editScript(url.lastPathComponent)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func renameScript(_ script: ScriptInfo, to name: String) async -> String? {
+        guard await EditorWindows.shared.close(script.fileName) else { return "还在编辑，没有改名。" }
+        do {
+            let renamed = try core.library.rename(script, to: name)
+            guard renamed != script.fileName else { return nil }
+            settings.rename(script.fileName, to: renamed)
+            Task { await history.rename(script.fileName, to: renamed) }
+            showScript(renamed)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func importScripts(_ result: Result<[URL], Error>) {
+        do {
+            for url in try result.get() {
+                try core.library.add(copying: url)
+                selectedScript = url.lastPathComponent
+            }
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+        refreshScripts()
+    }
+
+    func trashScript(_ script: ScriptInfo) async {
+        guard await EditorWindows.shared.close(script.fileName) else { return }
+        do {
+            try FileManager.default.trashItem(at: script.url, resultingItemURL: nil)
+        } catch {
+            alertMessage = "没能移到废纸篓：\(error.localizedDescription)"
+            return
+        }
+        settings.forget(script.fileName)
+        dropResult(of: script.fileName)
+        refreshScripts()
+        if selectedScript == script.fileName { selectedScript = scripts.first?.fileName }
+    }
+
+    func editScript(_ name: String) {
+        guard let script = scripts.first(where: { $0.fileName == name }) else { return }
+        EditorWindows.shared.open(script)
+    }
+
+    func openScriptsFolder() { NSWorkspace.shared.open(paths.scriptsDirectory) }
+
+    // MARK: 自带的脚本
+
+    /// 放一份进来。已经有同名的就不动它。
+    @discardableResult
+    func add(_ item: LibraryScript, toPanel: Bool = false) -> Bool {
+        refreshScripts()
+        do {
+            if !scripts.contains(where: { $0.fileName == item.fileName }) {
+                try core.library.create(named: item.fileName, content: item.content())
+                settings[script: item.fileName] = item.settings(owner: settings.owner)
+                if item == .chat { settings[script: item.fileName].isEnabled = settings.llm.isEnabled }
+            }
+        } catch {
+            alertMessage = error.localizedDescription
+            return false
+        }
+        refreshScripts()
+        if toPanel { settings.setOnPanel(item.fileName, true) }
+        return true
+    }
+
+    /// 第一次打开收 iMessage 时，把自带的指令放进来。已经有的不动。
+    func addMessageCommands() {
+        for item in LibraryScript.all(in: .messages) {
+            guard add(item) else { return }
+        }
+    }
+
+    /// 自带脚本里还没放进来的。
+    func missing(in group: LibraryScript.Group) -> [LibraryScript] {
+        LibraryScript.all(in: group).filter { item in !scripts.contains { $0.fileName == item.fileName } }
+    }
+
+    /// 自带的脚本改乱了，换回原样。设置不变。
+    func restore(_ item: LibraryScript) async {
+        guard await EditorWindows.shared.close(item.fileName) else { return }
+        do {
+            let url = paths.scriptsDirectory.appendingPathComponent(item.fileName)
+            try Data(try item.content().utf8).write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        } catch {
+            alertMessage = "没能恢复：\(error.localizedDescription)"
+        }
+        refreshScripts()
+    }
+
+    // MARK: 面板
+
+    func interval(of script: String) -> Binding<Int?> {
+        Binding(
+            get: { self.settings.panel.first { $0.script == script }?.interval },
+            set: { interval in
+                guard let index = self.settings.panel.firstIndex(where: { $0.script == script }) else { return }
+                self.settings.panel[index].interval = interval
+            }
+        )
+    }
+
+    /// 把一张卡片拖到另一张的位置上。
+    func moveCard(_ script: String, to target: String) -> Bool {
+        guard script != target, let from = settings.panel.firstIndex(where: { $0.script == script }),
+              let to = settings.panel.firstIndex(where: { $0.script == target })
+        else { return false }
+        let item = settings.panel.remove(at: from)
+        settings.panel.insert(item, at: to)
+        return true
+    }
+
+    // MARK: 从别处运行
+
+    /// 贴进"快捷指令"的"运行 Shell 脚本"里就能用。
+    func shellCommand(for script: String) -> String {
+        let program = Bundle.main.executablePath ?? "/Applications/BubbleShell.app/Contents/MacOS/BubbleShell"
+        return "\(ShellText.quote(program)) run \(ShellText.quote(script)) \"$@\""
+    }
+}

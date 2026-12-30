@@ -1,0 +1,52 @@
+import Foundation
+
+/// bubble 命令发给 app 的请求。
+public struct ToolRequest: Codable, Equatable, Sendable {
+    public enum Action: Codable, Equatable, Sendable {
+        case run(script: String, arguments: [String], input: Data?)
+        case send(text: String, to: String?)
+        case ask(question: String, options: [String], type: AnswerType, to: String?, timeout: Int?)
+        case ai(prompt: String, system: String?, isChat: Bool)
+        case forgetChat
+        case remind(text: String, to: String?)
+        case listReminders
+        case cancelReminder(Int)
+        case commands
+    }
+
+    public enum AnswerType: String, Codable, Sendable { case text, number, yesNo }
+
+    /// 这次运行的令牌。从快捷指令和终端来的没有，只能用来运行脚本。
+    public var token: String?
+    public var action: Action
+
+    public init(token: String? = nil, action: Action) {
+        self.token = token
+        self.action = action
+    }
+}
+
+/// bubble 命令的结果，照样打印出来、照样退出。
+public struct ExternalResult: Codable, Equatable, Sendable {
+    /// 没能开始运行：没有这个脚本、缺参数、没有同意等。
+    public static let couldNotRun: Int32 = 125
+    /// 运行太久或者被停掉。
+    public static let wasStopped: Int32 = 124
+
+    public var output: String
+    public var errorOutput: String
+    public var exitCode: Int32
+
+    public init(output: String = "", errorOutput: String = "", exitCode: Int32 = 0) {
+        self.output = output
+        self.errorOutput = errorOutput
+        self.exitCode = exitCode
+    }
+
+    /// 打印一行并正常退出。
+    static func line(_ text: String) -> ExternalResult { ExternalResult(output: text.hasSuffix("\n") ? text : text + "\n") }
+
+    static func failure(_ reason: String, exitCode: Int32 = 1) -> ExternalResult {
+        ExternalResult(errorOutput: reason + "\n", exitCode: exitCode)
+    }
+}

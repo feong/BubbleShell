@@ -136,7 +136,27 @@ final class MessageReadingTests: XCTestCase {
             _ = try await ChatDatabase(path: "/nonexistent/chat.db").latestRowID()
             XCTFail("应该报错")
         } catch {
-            XCTAssertTrue(error is ChatDatabaseError)
+            XCTAssertEqual(error as? ChatDatabaseError, .notFound)
         }
+    }
+
+    /// 给了权限后，同一个连接下一次就能读到，不用重新打开 app。
+    func testPermissionIsNoticedWhenItChanges() async throws {
+        let path = NSTemporaryDirectory() + UUID().uuidString + ".db"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let writer = try SQLiteDatabase(path: path, mode: .readWrite)
+        try writer.run("CREATE TABLE message (id INTEGER)")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        XCTAssertEqual(FileAccess.check(path), .denied)
+        let database = ChatDatabase(path: path)
+        do {
+            _ = try await database.latestRowID()
+            XCTFail("应该读不到")
+        } catch {
+            XCTAssertEqual(error as? ChatDatabaseError, .noPermission)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        let latest = try await database.latestRowID()
+        XCTAssertEqual(latest, 0)
     }
 }

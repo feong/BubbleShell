@@ -1,6 +1,6 @@
 import Foundation
 
-/// 历史记录，存在本机的一个 SQLite 文件里，重启后还在。只有当前用户能读，不会发往任何地方。
+/// 运行历史，存在本机的一个 SQLite 文件里，重启后还在。只有当前用户能读，不会发往任何地方。
 public actor HistoryStore {
     private let database: SQLiteDatabase?
     /// 超过这个大小就从最旧的开始删，不管有没有到保留期限。
@@ -28,64 +28,171 @@ public actor HistoryStore {
         let database = try SQLiteDatabase(path: path, mode: .readWrite)
         // 删掉的内容用 0 覆盖，不留在文件里。
         try database.run("PRAGMA secure_delete = ON")
+        try database.run("PRAGMA foreign_keys = ON")
         try database.run("""
-        CREATE TABLE IF NOT EXISTS entries (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date REAL NOT NULL,
-            kind TEXT NOT NULL,
-            peer TEXT,
-            text TEXT NOT NULL,
-            detail TEXT,
-            outcome TEXT NOT NULL,
-            duration REAL
+        CREATE TABLE IF NOT EXISTS runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, date REAL NOT NULL, script TEXT NOT NULL, origin TEXT NOT NULL,
+            person TEXT, arguments TEXT NOT NULL, output TEXT, outcome TEXT NOT NULL, duration REAL
         )
         """)
-        try database.run("CREATE INDEX IF NOT EXISTS entries_date ON entries (date)")
+        try database.run("CREATE INDEX IF NOT EXISTS runs_script ON runs (script, id)")
+        try database.run("""
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, run INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+            date REAL NOT NULL, direction TEXT NOT NULL, person TEXT NOT NULL, text TEXT NOT NULL, problem TEXT
+        )
+        """)
+        try database.run("CREATE INDEX IF NOT EXISTS messages_run ON messages (run)")
+        try database.run("""
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, date REAL NOT NULL, kind TEXT NOT NULL, person TEXT, text TEXT NOT NULL
+        )
+        """)
         // 上次退出时还在跑的，不会再有结果了。
-        try database.run("UPDATE entries SET outcome = 'stopped' WHERE outcome = 'running'")
+        try database.run("UPDATE runs SET outcome = 'stopped' WHERE outcome IN ('running', 'waiting')")
         return database
     }
 
     /// 有新内容或内容变化时调用。
     public func setObserver(_ observer: (@Sendable () -> Void)?) { self.observer = observer }
 
-    // MARK: 写
+    // MARK: 运行
 
-    /// 记一条，返回它的编号。结果要等一会儿才有的，先记成 running，再用 finish 补上。
+    /// 记下一次运行，返回它的编号。
     @discardableResult
-    public func record(
-        _ kind: HistoryEntry.Kind, peer: String? = nil, _ text: String, detail: String? = nil,
-        outcome: HistoryEntry.Outcome = .noted, duration: TimeInterval? = nil, date: Date = Date()
+    public func begin(
+        _ script: String, origin: RunRecord.Origin, person: String? = nil, arguments: String = "",
+        outcome: RunRecord.Outcome = .running, output: String? = nil, date: Date = Date()
     ) -> Int64 {
         change(or: 0) { database in
             try database.run(
-                "INSERT INTO entries (date, kind, peer, text, detail, outcome, duration) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO runs (date, script, origin, person, arguments, outcome, output) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 [
-                    .real(date.timeIntervalSince1970), .text(kind.rawValue), SQLiteValue(peer), .text(text),
-                    SQLiteValue(detail), .text(outcome.rawValue), SQLiteValue(duration)
+                    .real(date.timeIntervalSince1970), .text(script), .text(origin.rawValue), SQLiteValue(person),
+                    .text(arguments), .text(outcome.rawValue), SQLiteValue(output)
                 ]
             )
             return database.lastInsertedRowID
         }
     }
 
-    public func finish(_ id: Int64, detail: String?, outcome: HistoryEntry.Outcome, duration: TimeInterval? = nil) {
+    /// 问完了、真正开始运行。这时才知道完整的参数。
+    public func start(_ run: Int64, arguments: String) {
+        change(or: ()) { database in
+            try database.run("UPDATE runs SET arguments = ?2, outcome = 'running' WHERE id = ?1", [.integer(run), .text(arguments)])
+        }
+    }
+
+    public func finish(_ run: Int64, output: String?, outcome: RunRecord.Outcome, duration: TimeInterval? = nil) {
         change(or: ()) { database in
             try database.run(
-                "UPDATE entries SET detail = ?2, outcome = ?3, duration = ?4 WHERE id = ?1",
-                [.integer(id), SQLiteValue(detail), .text(outcome.rawValue), SQLiteValue(duration)]
+                "UPDATE runs SET output = ?2, outcome = ?3, duration = ?4 WHERE id = ?1",
+                [.integer(run), SQLiteValue(output), .text(outcome.rawValue), SQLiteValue(duration)]
             )
         }
     }
 
-    public func delete(_ id: Int64) {
-        change(or: ()) { try $0.run("DELETE FROM entries WHERE id = ?1", [.integer(id)]) }
+    public func runs(of script: String, limit: Int = 100) -> [RunRecord] {
+        selectRuns("WHERE script = ?1 ORDER BY id DESC LIMIT ?2", [.text(script), .integer(Int64(limit))])
     }
+
+    /// 每个脚本最近的一次运行。
+    public func latestRuns() -> [String: RunRecord] {
+        let latest = selectRuns("WHERE id IN (SELECT MAX(id) FROM runs GROUP BY script)", [])
+        return Dictionary(latest.map { ($0.script, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    public func rename(_ script: String, to name: String) {
+        change(or: ()) { try $0.run("UPDATE runs SET script = ?2 WHERE script = ?1", [.text(script), .text(name)]) }
+    }
+
+    private func selectRuns(_ filter: String, _ values: [SQLiteValue]) -> [RunRecord] {
+        read("SELECT id, date, script, origin, person, arguments, output, outcome, duration FROM runs \(filter)", values) { row in
+            RunRecord(
+                id: row.integer(0),
+                date: Date(timeIntervalSince1970: row.real(1) ?? 0),
+                script: row.text(2) ?? "",
+                origin: row.text(3).flatMap(RunRecord.Origin.init(rawValue:)) ?? .manual,
+                person: row.text(4),
+                arguments: row.text(5) ?? "",
+                output: row.text(6),
+                outcome: row.text(7).flatMap(RunRecord.Outcome.init(rawValue:)) ?? .stopped,
+                duration: row.real(8)
+            )
+        }
+    }
+
+    // MARK: 运行期间的消息
+
+    public func note(
+        _ direction: RunMessage.Direction, _ text: String, person: String, in run: Int64, problem: String? = nil, date: Date = Date()
+    ) {
+        change(or: ()) { database in
+            try database.run(
+                "INSERT INTO messages (run, date, direction, person, text, problem) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                [
+                    .integer(run), .real(date.timeIntervalSince1970), .text(direction.rawValue), .text(person), .text(text), SQLiteValue(problem)
+                ]
+            )
+        }
+    }
+
+    public func messages(in run: Int64) -> [RunMessage] {
+        read("SELECT id, date, direction, person, text, problem FROM messages WHERE run = ?1 ORDER BY id", [.integer(run)]) { row in
+            RunMessage(
+                id: row.integer(0),
+                date: Date(timeIntervalSince1970: row.real(1) ?? 0),
+                direction: row.text(2).flatMap(RunMessage.Direction.init(rawValue:)) ?? .sent,
+                person: row.text(3) ?? "",
+                text: row.text(4) ?? "",
+                problem: row.text(5)
+            )
+        }
+    }
+
+    // MARK: 其他事
+
+    public func log(_ kind: AppEvent.Kind, _ text: String, person: String? = nil, date: Date = Date()) {
+        change(or: ()) { database in
+            try database.run(
+                "INSERT INTO events (date, kind, person, text) VALUES (?1, ?2, ?3, ?4)",
+                [.real(date.timeIntervalSince1970), .text(kind.rawValue), SQLiteValue(person), .text(text)]
+            )
+        }
+    }
+
+    public func events(_ kinds: [AppEvent.Kind] = AppEvent.Kind.allCases, limit: Int = 100) -> [AppEvent] {
+        let marks = kinds.map { _ in "?" }.joined(separator: ", ")
+        return read(
+            "SELECT id, date, kind, person, text FROM events WHERE kind IN (\(marks)) ORDER BY id DESC LIMIT ?",
+            kinds.map { .text($0.rawValue) } + [.integer(Int64(limit))]
+        ) { row in
+            AppEvent(
+                id: row.integer(0),
+                date: Date(timeIntervalSince1970: row.real(1) ?? 0),
+                kind: row.text(2).flatMap(AppEvent.Kind.init(rawValue:)) ?? .error,
+                person: row.text(3),
+                text: row.text(4) ?? ""
+            )
+        }
+    }
+
+    // MARK: 清理
+
+    public func clear(runsOf script: String) {
+        change(or: ()) { database in
+            try database.run("DELETE FROM runs WHERE script = ?1", [.text(script)])
+            try database.run("VACUUM")
+        }
+    }
+
+    public func clearEvents() { change(or: ()) { try $0.run("DELETE FROM events") } }
 
     /// 全部删掉，并把文件缩小。
     public func clear() {
         change(or: ()) { database in
-            try database.run("DELETE FROM entries")
+            try database.run("DELETE FROM runs")
+            try database.run("DELETE FROM events")
             try database.run("VACUUM")
         }
     }
@@ -94,11 +201,12 @@ public actor HistoryStore {
     public func prune(keepingDays days: Int, now: Date = Date()) {
         change(or: ()) { database in
             if days > 0 {
-                let cutoff = now.addingTimeInterval(-TimeInterval(days) * 86400).timeIntervalSince1970
-                try database.run("DELETE FROM entries WHERE date < ?1", [.real(cutoff)])
+                let cutoff = SQLiteValue.real(now.addingTimeInterval(-TimeInterval(days) * 86400).timeIntervalSince1970)
+                try database.run("DELETE FROM runs WHERE date < ?1", [cutoff])
+                try database.run("DELETE FROM events WHERE date < ?1", [cutoff])
             }
-            while try Self.usedBytes(database) > maximumBytes, try database.integer("SELECT COUNT(*) FROM entries") > 0 {
-                try database.run("DELETE FROM entries WHERE id IN (SELECT id FROM entries ORDER BY id ASC LIMIT 200)")
+            while try Self.usedBytes(database) > maximumBytes, try database.integer("SELECT COUNT(*) FROM runs") > 0 {
+                try database.run("DELETE FROM runs WHERE id IN (SELECT id FROM runs ORDER BY id ASC LIMIT 100)")
             }
         }
     }
@@ -120,56 +228,13 @@ public actor HistoryStore {
         }
     }
 
-    // MARK: 读
-
-    /// 从新到旧。翻页时把上一页最后一条的编号传给 before。
-    public func entries(
-        in category: HistoryCategory = .all, matching search: String = "", before id: Int64? = nil, limit: Int = 100
-    ) -> [HistoryEntry] {
+    private func read<Value>(_ sql: String, _ values: [SQLiteValue], _ row: (SQLiteRow) -> Value) -> [Value] {
         guard let database else { return [] }
-        var conditions: [String] = []
-        var values: [SQLiteValue] = []
-        if category != .all {
-            values += category.kinds.map { .text($0.rawValue) }
-            conditions.append("kind IN (\(category.kinds.map { _ in "?" }.joined(separator: ", ")))")
-        }
-        if let id {
-            values.append(.integer(id))
-            conditions.append("id < ?")
-        }
-        // 每个词都要出现，在哪一栏都行。
-        for word in search.split(whereSeparator: \.isWhitespace) {
-            let pattern = "%" + Self.escapeForLike(String(word)) + "%"
-            values += [.text(pattern), .text(pattern), .text(pattern)]
-            conditions.append("(text LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\' OR peer LIKE ? ESCAPE '\\')")
-        }
-        values.append(.integer(Int64(limit)))
-        let filter = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
         do {
-            return try database.all(
-                "SELECT id, date, kind, peer, text, detail, outcome, duration FROM entries \(filter) ORDER BY id DESC LIMIT ?", values
-            ) { row in
-                HistoryEntry(
-                    id: row.integer(0),
-                    date: Date(timeIntervalSince1970: row.real(1) ?? 0),
-                    kind: row.text(2).flatMap(HistoryEntry.Kind.init(rawValue:)) ?? .info,
-                    peer: row.text(3),
-                    text: row.text(4) ?? "",
-                    detail: row.text(5),
-                    outcome: row.text(6).flatMap(HistoryEntry.Outcome.init(rawValue:)) ?? .noted,
-                    duration: row.real(7)
-                )
-            }
+            return try database.all(sql, values, row)
         } catch {
             problem = "历史读不出来：\(error.localizedDescription)"
             return []
         }
-    }
-
-    /// 搜索里的 % 和 _ 就是普通字符。
-    static func escapeForLike(_ text: String) -> String {
-        text.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "%", with: "\\%")
-            .replacingOccurrences(of: "_", with: "\\_")
     }
 }

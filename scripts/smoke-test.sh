@@ -1,14 +1,17 @@
 #!/bin/bash
-# 把编译好的 app 像双击那样真正启动一次，确认它不会一打开就崩，接口也能应答。
+# 把编译好的 app 像双击那样真正启动一次：不会一打开就崩，接口能应答，能从命令行运行脚本。
 # 用单独的数据目录，不影响正常使用的设置。不会发送任何消息。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP="$PWD/dist/BubbleShell.app"
+TOOL="$APP/Contents/MacOS/BubbleShell"
 PORT=18799
 WORK="$(mktemp -d)"
-cat > "$WORK/config.json" <<JSON
-{ "opensMessagesAtLaunch": false, "preventsSleep": false, "api": { "enabled": true, "allowsLAN": false, "port": $PORT } }
+export BUBBLESHELL_HOME="$WORK"
+mkdir "$WORK/Scripts"
+cat > "$WORK/settings.json" <<JSON
+{ "api": { "isEnabled": true, "allowsLAN": false, "port": $PORT } }
 JSON
 
 fail() {
@@ -23,12 +26,14 @@ codesign --verify --strict "$APP" || fail "签名不完整"
 open -n --env BUBBLESHELL_HOME="$WORK" --stdout "$WORK/output.log" --stderr "$WORK/output.log" "$APP" || fail "打不开 app"
 PID=""
 for _ in $(seq 1 20); do
-  PID="$(pgrep -n -f "$APP/Contents/MacOS/BubbleShell" || true)"
+  PID="$(pgrep -n -f "$TOOL" || true)"
   [ -n "$PID" ] && break
   sleep 1
 done
 [ -n "$PID" ] || fail "app 没有启动"
-trap 'kill "$PID" 2>/dev/null || true' EXIT
+# 系统自带的旧版 bash 在用到没定义的变量时会退出，却返回成功，所以没走到最后一律算失败。
+PASSED=""
+trap 'kill "$PID" 2>/dev/null || true; [ -n "$PASSED" ] || exit 1' EXIT
 
 status() { curl -s -o /dev/null -m 5 -w '%{http_code}' "$@" || true; }
 
@@ -41,13 +46,29 @@ done
 [ "$(status "http://127.0.0.1:$PORT/v1/health")" = 200 ] || fail "接口没有应答"
 [ "$(status -X POST -d '{"text":"x"}' "http://127.0.0.1:$PORT/v1/messages")" = 401 ] || fail "没带令牌的请求没有被拒绝"
 [ "$(status -X POST -d x "http://127.0.0.1:$PORT/hook/wrong")" = 401 ] || fail "令牌不对的 webhook 没有被拒绝"
+
+# 从外面运行脚本，拿到输出和退出码。脚本里能用 bubble，外面不能。
+cat > "$WORK/Scripts/回声.sh" <<'SH'
+echo "[$1][$2] $BUBBLE_RUN"
+bubble scripts
+echo 警告 >&2
+exit 7
+SH
+CODE=0
+OUTPUT="$("$TOOL" run 回声 'a  b' '$(id)' 2>"$WORK/errors")" || CODE=$?
+[ "$OUTPUT" = $'[a  b][$(id)] external\n回声.sh' ] || fail "从命令行运行脚本，输出不对：$OUTPUT"
+[ "$CODE" = 7 ] && [ "$(cat "$WORK/errors")" = 警告 ] || fail "退出码或错误信息不对：$CODE"
+if "$WORK/bin/bubble" send x 2>"$WORK/errors"; then fail "脚本以外的程序也能发消息"; fi
+[[ "$(cat "$WORK/errors")" == *"只有 BubbleShell 运行的脚本才能用"* ]] || fail "拒绝的理由不对：$(cat "$WORK/errors")"
+[ "$(sqlite3 "$WORK/history.sqlite" "SELECT script || outcome FROM runs")" = 回声.shfailed ] || fail "没有记进历史"
+
 sleep 3
 kill -0 "$PID" 2>/dev/null || fail "app 运行中退出了"
-
-[[ "$(sqlite3 "$WORK/history.sqlite" "SELECT text FROM entries")" == *已启动* ]] || fail "启动没有记进历史"
 # 普通窗口程序的类型是 Foreground，会出现在程序坞里。
 [[ "$(lsappinfo list | grep -A 12 '"BubbleShell"')" == *'type="Foreground"'* ]] || fail "不是普通的窗口程序"
+# 没有打开收 iMessage 时，不应该去读"信息"的消息库。
+[ ! -e "$WORK/cursor.json" ] || fail "没有打开收 iMessage，却读了消息库"
 
 if [ -n "${SCREENSHOT:-}" ]; then screencapture -x "$SCREENSHOT" || echo "没能截图"; fi
-if [ -e "$WORK/cursor.json" ]; then echo "这台机器上能读到“信息”的数据库"; else echo "这台机器上读不到“信息”的数据库，没有检查这一项"; fi
-echo "通过：app 能启动，接口能应答，没有令牌的请求会被拒绝，历史能写入"
+PASSED=yes
+echo "通过：app 能启动，接口能应答并拒绝没有令牌的请求，能从命令行运行脚本，外面的程序不能借它发消息"

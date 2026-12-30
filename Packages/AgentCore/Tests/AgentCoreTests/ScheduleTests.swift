@@ -44,60 +44,109 @@ final class ScheduleTests: XCTestCase {
         XCTAssertEqual(spec.nextRun(afterScheduled: start, now: start.addingTimeInterval(3601)), start.addingTimeInterval(4200))
     }
 
-    func testDueTasksAndMissedTasks() async throws {
-        let scheduler = TaskScheduler(file: nil, calendar: calendar)
+    // MARK: 安排
+
+    private func settings(_ schedules: [ScriptSchedule]) -> AppSettings {
+        var settings = AppSettings()
+        settings[script: "a.sh"].schedules = schedules
+        return settings
+    }
+
+    func testDueAndMissed() async throws {
+        let scheduler = Scheduler(file: nil, calendar: calendar)
         let now = date("2027-01-01 10:00")
-        _ = try await scheduler.add(owner: "a", chatGUID: nil, action: "一次", spec: .once(now.addingTimeInterval(60)), now: now)
-        _ = try await scheduler.add(owner: "a", chatGUID: nil, action: "循环", spec: .every(seconds: 60), now: now)
+        let once = ScriptSchedule(spec: .once(now.addingTimeInterval(60)))
+        let loop = ScriptSchedule(spec: .every(seconds: 60), arguments: ["x"])
+        await scheduler.update(settings([once, loop]), now: now)
 
-        let early = try await scheduler.collectDue(now: now)
+        let early = await scheduler.collectDue(now: now)
         XCTAssertTrue(early.isEmpty)
-        let due = try await scheduler.collectDue(now: now.addingTimeInterval(61))
-        XCTAssertEqual(due.map(\.task.action), ["一次", "循环"])
+        let due = await scheduler.collectDue(now: now.addingTimeInterval(61))
+        XCTAssertEqual(due.map(\.schedule), [once, loop])
         XCTAssertEqual(due.map(\.wasMissed), [false, false])
-
-        let left = await scheduler.list()
-        XCTAssertEqual(left.map(\.action), ["循环"])
-        XCTAssertEqual(left.first?.nextRun, now.addingTimeInterval(120))
-
-        let late = try await scheduler.collectDue(now: now.addingTimeInterval(7200))
+        let next = await scheduler.nextRuns
+        XCTAssertEqual(next, [loop.id: now.addingTimeInterval(120)])
+        let late = await scheduler.collectDue(now: now.addingTimeInterval(7200))
         XCTAssertEqual(late.map(\.wasMissed), [true])
     }
 
-    func testOwnersOnlySeeTheirOwnTasks() async throws {
-        let scheduler = TaskScheduler(file: nil)
-        let task = try await scheduler.add(owner: "a", chatGUID: nil, action: "x", spec: .every(seconds: 60))
-        let others = await scheduler.list(owner: "b")
-        XCTAssertTrue(others.isEmpty)
-        let removedByOther = try await scheduler.remove(task.id, owner: "b")
-        XCTAssertNil(removedByOther)
-        let removed = try await scheduler.remove(task.id, owner: "a")
-        XCTAssertEqual(removed?.id, task.id)
+    func testChangesOnlyAffectWhatChanged() async throws {
+        let scheduler = Scheduler(file: nil, calendar: calendar)
+        let now = date("2027-01-01 10:00")
+        var first = ScriptSchedule(spec: .every(seconds: 3600))
+        let second = ScriptSchedule(spec: .every(seconds: 3600))
+        await scheduler.update(settings([first, second]), now: now)
+        first.spec = .every(seconds: 600)
+        await scheduler.update(settings([first, second]), now: now.addingTimeInterval(300))
+        var next = await scheduler.nextRuns
+        XCTAssertEqual(next, [first.id: now.addingTimeInterval(900), second.id: now.addingTimeInterval(3600)])
+        // 暂停再恢复，从恢复时算起，暂停期间错过的不补。
+        first.isPaused = true
+        await scheduler.update(settings([first, second]), now: now.addingTimeInterval(400))
+        let paused = await scheduler.collectDue(now: now.addingTimeInterval(1000))
+        XCTAssertTrue(paused.isEmpty)
+        first.isPaused = false
+        await scheduler.update(settings([first, second]), now: now.addingTimeInterval(2000))
+        next = await scheduler.nextRuns
+        XCTAssertEqual(next[first.id], now.addingTimeInterval(2600))
     }
 
-    func testTasksSurviveRestart() async throws {
+    func testDisabledScriptsAndTheMasterSwitch() async {
+        let scheduler = Scheduler(file: nil)
+        let now = Date()
+        var changed = settings([ScriptSchedule(spec: .every(seconds: 60))])
+        changed[script: "a.sh"].isEnabled = false
+        await scheduler.update(changed, now: now)
+        var due = await scheduler.collectDue(now: now.addingTimeInterval(100))
+        XCTAssertTrue(due.isEmpty)
+        changed[script: "a.sh"].isEnabled = true
+        changed.general.runsSchedules = false
+        await scheduler.update(changed, now: now)
+        due = await scheduler.collectDue(now: now.addingTimeInterval(100))
+        XCTAssertTrue(due.isEmpty)
+    }
+
+    func testMissedRunsAreNoticedAfterRestart() async {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
-        let first = TaskScheduler(file: file)
-        _ = try await first.add(owner: "a", chatGUID: "c", action: "/status", spec: .cron(try CronExpression("0 9 * * *")))
-        _ = try await first.add(owner: "a", chatGUID: nil, action: "喝水", spec: .every(seconds: 3600))
-        let second = TaskScheduler(file: file)
-        try await second.load()
-        let restored = await second.list()
-        XCTAssertEqual(restored.map(\.action), ["/status", "喝水"])
-        let added = try await second.add(owner: "a", chatGUID: nil, action: "z", spec: .every(seconds: 60))
-        XCTAssertEqual(added.id, 3)
+        let now = Date()
+        let schedule = ScriptSchedule(spec: .every(seconds: 600))
+        await Scheduler(file: file).update(settings([schedule]), now: now)
+        let second = Scheduler(file: file)
+        await second.update(settings([schedule]), now: now.addingTimeInterval(5000))
+        let due = await second.collectDue(now: now.addingTimeInterval(5000))
+        XCTAssertEqual(due.map(\.wasMissed), [true])
     }
 
-    func testPausedTasksDoNotRun() async throws {
-        let scheduler = TaskScheduler(file: nil)
+    func testReminderText() {
+        let now = date("2027-01-01 10:00")
+        func parse(_ text: String) -> String? {
+            ScheduleParser.reminder(text, now: now, calendar: calendar).map { "\(Int($0.date.timeIntervalSince(now) / 60)) \($0.content)" }
+        }
+        XCTAssertEqual(parse("18:30 关 火"), "510 关 火")
+        XCTAssertEqual(parse("明天 9：00 开会"), "1380 开会")
+        XCTAssertEqual(parse("10分钟后 关火"), "10 关火")
+        XCTAssertEqual(parse("1h30m 看烤箱"), "90 看烤箱")
+        XCTAssertNil(parse("关火"))
+        XCTAssertNil(parse(""))
+    }
+
+    func testRemindersAreStoredPerPersonAndSentOnce() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
         let now = Date()
-        let task = try await scheduler.add(owner: "a", chatGUID: nil, action: "x", spec: .every(seconds: 60), now: now)
-        _ = try await scheduler.setPaused(true, id: task.id)
-        let due = try await scheduler.collectDue(now: now.addingTimeInterval(61))
-        XCTAssertTrue(due.isEmpty)
-        let resumed = try await scheduler.setPaused(false, id: task.id, now: now.addingTimeInterval(100))
-        XCTAssertEqual(resumed?.nextRun, now.addingTimeInterval(160))
+        let store = ReminderStore(file: file)
+        _ = try await store.add("晚的", at: now.addingTimeInterval(600), for: "a")
+        let early = try await store.add("早的", at: now.addingTimeInterval(60), for: "b")
+        let again = ReminderStore(file: file)
+        let all = await again.list()
+        XCTAssertEqual(all.map(\.text), ["早的", "晚的"])
+        let notMine = try await again.remove(early.id, for: "a")
+        XCTAssertNil(notMine)
+        let due = await again.collectDue(now: now.addingTimeInterval(61))
+        XCTAssertEqual(due.map(\.text), ["早的"])
+        let none = await ReminderStore(file: file).collectDue(now: now.addingTimeInterval(61))
+        XCTAssertTrue(none.isEmpty)
     }
 
     func testCronIsDescribedInPlainWords() throws {

@@ -5,12 +5,12 @@ final class APITests: XCTestCase {
     private let secrets = InMemorySecretStore([.apiToken: "token-a", .webhookToken: "token-b"])
     private let sender = FakeSender()
 
-    private func makeRouter(_ change: (inout AgentConfiguration) -> Void = { _ in }) -> APIRouter {
-        var configuration = Harness.configuration()
-        configuration.api.defaultRecipient = Harness.owner
-        change(&configuration)
+    private func makeRouter(_ change: (inout AppSettings) -> Void = { _ in }) -> APIRouter {
+        var settings = Harness.settings
+        settings.api.defaultRecipient = Harness.owner.handle
+        change(&settings)
         let gateway = MessageGateway(sender: sender, source: FakeMessageSource(), confirmationTimeout: 0.1, confirmationInterval: 0.02)
-        return APIRouter(configuration: configuration, secrets: secrets, gateway: gateway, history: HistoryStore(file: nil))
+        return APIRouter(settings: settings, secrets: secrets, messenger: Messenger(gateway: gateway, settings: settings), history: HistoryStore(file: nil))
     }
 
     private func post(_ path: String, _ body: String, token: String? = nil, type: String = "application/json") -> HTTPRequest {
@@ -25,9 +25,9 @@ final class APITests: XCTestCase {
         )
         XCTAssertEqual(response.status, 200)
         let result = try JSONDecoder().decode(APIRouter.SendResult.self, from: response.body)
-        XCTAssertEqual(result, .init(ok: true, status: "sent", to: Harness.owner, detail: nil))
+        XCTAssertEqual(result, .init(ok: true, status: "sent", to: Harness.owner.handle, detail: nil))
         let sent = await sender.sent
-        XCTAssertEqual(sent, [OutgoingMessage(recipient: Harness.owner, text: "备份完成")])
+        XCTAssertEqual(sent, [OutgoingMessage(recipient: Harness.owner.handle, text: "备份完成")])
     }
 
     func testTokensAreRequiredAndNotInterchangeable() async {
@@ -43,8 +43,9 @@ final class APITests: XCTestCase {
 
     func testEmptyStoredTokenNeverMatches() async {
         let router = APIRouter(
-            configuration: Harness.configuration(), secrets: InMemorySecretStore(),
-            gateway: MessageGateway(sender: sender, source: FakeMessageSource()), history: HistoryStore(file: nil)
+            settings: Harness.settings, secrets: InMemorySecretStore(),
+            messenger: Messenger(gateway: MessageGateway(sender: sender, source: FakeMessageSource()), settings: Harness.settings),
+            history: HistoryStore(file: nil)
         )
         let response = await router.respond(to: post("/v1/messages", "{}", token: ""), remote: "10.0.0.2")
         XCTAssertEqual(response.status, 401)
@@ -103,7 +104,7 @@ final class APITests: XCTestCase {
         )
         XCTAssertEqual(response.status, 200)
         let sent = await sender.sent
-        XCTAssertEqual(sent.map(\.recipient), [Harness.owner])
+        XCTAssertEqual(sent.map(\.recipient), [Harness.owner.handle])
     }
 
     // MARK: 解析请求

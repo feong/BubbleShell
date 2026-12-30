@@ -18,17 +18,17 @@ final class LLMTests: XCTestCase {
         }
     }
 
-    private func configuration(_ provider: LLMProvider, base: String? = nil) -> LLMConfiguration {
-        var configuration = LLMConfiguration()
-        configuration.enabled = true
+    private func configuration(_ provider: LLMProvider, base: String? = nil) -> LLMSettings {
+        var configuration = LLMSettings()
+        configuration.isEnabled = true
         configuration.provider = provider
         configuration.baseURL = base ?? provider.defaultBaseURL
         configuration.model = "test-model"
         return configuration
     }
 
-    private func ask(_ configuration: LLMConfiguration, key: String?, _ transport: FakeTransport) async throws -> String {
-        try await LLMClientFactory.make(configuration: configuration, apiKey: key, transport: transport)
+    private func ask(_ configuration: LLMSettings, key: String?, _ transport: FakeTransport) async throws -> String {
+        try await LLMClientFactory.make(settings: configuration, apiKey: key, transport: transport)
             .answer(system: "简短", turns: [ChatTurn(role: .user, text: "你好")])
     }
 
@@ -65,7 +65,7 @@ final class LLMTests: XCTestCase {
     }
 
     func testProblemsAreExplained() async {
-        func failure(_ configuration: LLMConfiguration, key: String?, _ transport: FakeTransport) async -> LLMError? {
+        func failure(_ configuration: LLMSettings, key: String?, _ transport: FakeTransport) async -> LLMError? {
             do {
                 _ = try await ask(configuration, key: key, transport)
                 return nil

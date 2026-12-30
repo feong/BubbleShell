@@ -113,6 +113,18 @@ public enum ScheduleParser {
         return (result, words.joined(separator: " "))
     }
 
+    /// 拆开一句提醒，例如"明天 9:00 开会""10分钟后 关火""10m 关火"，返回时间和内容。
+    public static func reminder(_ text: String, now: Date = Date(), calendar: Calendar = .current) -> (date: Date, content: String)? {
+        if let (date, rest) = moment(text, now: now, calendar: calendar) { return (date, rest) }
+        let words = text.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
+        guard var delay = words.first else { return nil }
+        for suffix in ["之后", "以后", "后"] where delay.hasSuffix(suffix) {
+            delay.removeLast(suffix.count)
+            break
+        }
+        return duration(delay).map { (now.addingTimeInterval(TimeInterval($0)), words.count > 1 ? words[1] : "") }
+    }
+
     /// 解析 9:05、09：05（全角冒号）。
     public static func time(_ text: String) -> (hour: Int, minute: Int)? {
         let parts = text.replacingOccurrences(of: "：", with: ":").split(separator: ":", omittingEmptySubsequences: false)

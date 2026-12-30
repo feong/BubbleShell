@@ -2,32 +2,56 @@ import XCTest
 @testable import AgentCore
 
 final class SupportTests: XCTestCase {
-    func testConfigurationSurvivesMissingFields() throws {
-        let old = #"{"contacts": [], "api": {"enabled": true}}"#
-        let configuration = try JSONDecoder().decode(AgentConfiguration.self, from: Data(old.utf8))
-        XCTAssertTrue(configuration.api.enabled)
-        XCTAssertEqual(configuration.api.port, 8765)
-        XCTAssertEqual(configuration.shell.shellPath, "/bin/zsh")
+    func testSettingsSurviveMissingFields() throws {
+        let partial = #"{"contacts": [], "api": {"isEnabled": true}, "scripts": {"a.sh": {"asksFirst": true}}}"#
+        let settings = try JSONDecoder().decode(AppSettings.self, from: Data(partial.utf8))
+        XCTAssertTrue(settings.api.isEnabled)
+        XCTAssertEqual(settings.api.port, 8765)
+        XCTAssertEqual(settings.general.timeoutSeconds, 600)
+        XCTAssertTrue(settings[script: "a.sh"].asksFirst)
+        XCTAssertTrue(settings[script: "a.sh"].isEnabled)
     }
 
-    func testConfigurationRoundTripAndFilePermissions() throws {
+    func testSettingsRoundTripAndFilePermissions() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
-        let configuration = Harness.configuration()
-        try JSONFile.save(configuration, to: file)
-        XCTAssertEqual(try JSONFile.load(AgentConfiguration.self, from: file), configuration)
+        var settings = Harness.settings
+        settings.allow([Harness.owner], "a.sh", words: ["备份"])
+        settings[script: "a.sh"].schedules = [ScriptSchedule(spec: .every(seconds: 60), arguments: ["a b"])]
+        settings.setOnPanel("a.sh", true)
+        try JSONFile.save(settings, to: file)
+        XCTAssertEqual(try JSONFile.load(AppSettings.self, from: file), settings)
         let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
         XCTAssertEqual(mode?.intValue, 0o600)
     }
 
     func testDefaultsAreSafe() {
-        let configuration = AgentConfiguration()
-        XCTAssertTrue(configuration.contacts.isEmpty)
-        XCTAssertFalse(configuration.api.enabled)
-        XCTAssertFalse(configuration.api.allowsAnyRecipient)
-        XCTAssertFalse(configuration.llm.enabled)
-        XCTAssertTrue(configuration.llm.model.isEmpty)
-        XCTAssertEqual(configuration.historyRetentionDays, 90)
+        let settings = AppSettings()
+        XCTAssertTrue(settings.contacts.isEmpty)
+        XCTAssertFalse(settings.messaging.isReceiving)
+        XCTAssertFalse(settings.api.isEnabled)
+        XCTAssertFalse(settings.api.allowsAnyRecipient)
+        XCTAssertFalse(settings.llm.isEnabled)
+        XCTAssertTrue(settings.llm.model.isEmpty)
+        // 新脚本不会因为消息运行，新加的触发也没有人能用。
+        XCTAssertNil(ScriptSettings().message)
+        XCTAssertTrue(MessageTrigger().allowed.isEmpty)
+    }
+
+    func testRenamingAndForgettingScripts() {
+        var settings = Harness.settings
+        settings.allow([Harness.owner, Harness.friend], "a.sh", words: ["a"])
+        settings.setOnPanel("a.sh", true)
+        settings.setOnPanel("a.sh", true)
+        settings.rename("a.sh", to: "b.sh")
+        XCTAssertEqual(settings.panel.map(\.script), ["b.sh"])
+        XCTAssertEqual(settings[script: "b.sh"].message?.words, ["a"])
+        XCTAssertNil(settings[script: "a.sh"].message)
+        settings.remove(Harness.friend)
+        XCTAssertEqual(settings[script: "b.sh"].message?.allowed, [Harness.owner.id])
+        settings.forget("b.sh")
+        XCTAssertTrue(settings.scripts.isEmpty)
+        XCTAssertTrue(settings.panel.isEmpty)
     }
 
     func testTokens() {

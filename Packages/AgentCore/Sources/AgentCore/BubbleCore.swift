@@ -1,0 +1,183 @@
+import Foundation
+
+/// 把各个部分接起来，让它们一起动。界面只和它打交道。
+public final class BubbleCore: Sendable {
+    public struct Dependencies: Sendable {
+        public var paths: AppPaths
+        public var runner: ProcessRunning
+        public var source: MessageSource
+        public var sender: MessageSending
+        public var makeLLM: @Sendable (LLMSettings) throws -> LLMClient
+        /// 历史存在哪里，nil 表示只放在内存里。
+        public var historyFile: URL?
+        public var confirmationTimeout: TimeInterval
+
+        public init(
+            paths: AppPaths, runner: ProcessRunning, source: MessageSource, sender: MessageSending,
+            historyFile: URL?, confirmationTimeout: TimeInterval = 12,
+            makeLLM: @escaping @Sendable (LLMSettings) throws -> LLMClient
+        ) {
+            self.paths = paths
+            self.runner = runner
+            self.source = source
+            self.sender = sender
+            self.historyFile = historyFile
+            self.confirmationTimeout = confirmationTimeout
+            self.makeLLM = makeLLM
+        }
+    }
+
+    public let paths: AppPaths
+    public let library: ScriptLibrary
+    public let history: HistoryStore
+    public let questions: QuestionCenter
+    public let messenger: Messenger
+    public let runs: RunCenter
+    public let panel: PanelCenter
+    public let scheduler: Scheduler
+    public let reminders: ReminderStore
+    public let messages: MessageCenter
+    public let tools: ToolService
+    private let source: GatedMessageSource
+    private let state: State
+
+    /// 会变的东西都放在这里，由 actor 保护。
+    private actor State {
+        var settings: AppSettings
+        var loops: [Task<Void, Never>] = []
+        var server: ToolSocketServer?
+
+        init(settings: AppSettings) { self.settings = settings }
+
+        func set(_ settings: AppSettings) { self.settings = settings }
+
+        func start(_ makeLoops: @Sendable () -> [Task<Void, Never>]) {
+            if loops.isEmpty { loops = makeLoops() }
+        }
+
+        func set(_ server: ToolSocketServer?) { self.server = server }
+
+        func stop() {
+            for loop in loops { loop.cancel() }
+            loops = []
+            server?.stop()
+            server = nil
+        }
+    }
+
+    public init(settings: AppSettings, dependencies: Dependencies) {
+        paths = dependencies.paths
+        library = ScriptLibrary(directory: paths.scriptsDirectory)
+        history = HistoryStore(file: dependencies.historyFile)
+        questions = QuestionCenter(file: paths.questionsFile)
+        source = GatedMessageSource(dependencies.source, isOpen: settings.messaging.isReceiving)
+        messenger = Messenger(
+            gateway: MessageGateway(sender: dependencies.sender, source: source, confirmationTimeout: dependencies.confirmationTimeout),
+            settings: settings
+        )
+        let runs = RunCenter(
+            settings: settings, library: library, runner: dependencies.runner, history: history, questions: questions,
+            messenger: messenger, environment: ShellEnvironment(runner: dependencies.runner), paths: paths
+        )
+        self.runs = runs
+        panel = PanelCenter(run: { await runs.runForPanel($0) }, changed: { await runs.recordPanelChange(of: $0, $1) })
+        scheduler = Scheduler(file: paths.scheduleFile)
+        reminders = ReminderStore(file: paths.remindersFile)
+        messages = MessageCenter(
+            settings: settings, source: source, messenger: messenger, questions: questions, runs: runs,
+            library: library, history: history, cursorFile: paths.cursorFile
+        )
+        tools = ToolService(
+            settings: settings, runs: runs, messages: messages, messenger: messenger, reminders: reminders,
+            history: history, makeLLM: dependencies.makeLLM
+        )
+        state = State(settings: settings)
+    }
+
+    /// 设置变了，告诉每个部分。
+    public func update(_ settings: AppSettings) async {
+        source.setOpen(settings.messaging.isReceiving)
+        await state.set(settings)
+        await messenger.update(settings)
+        await runs.update(settings)
+        await tools.update(settings)
+        await messages.update(settings)
+        await scheduler.update(settings)
+        // 关掉的脚本不在面板上刷新，卡片还留着位置。
+        await panel.setItems(settings.panel.filter { settings[script: $0.script].isEnabled })
+    }
+
+    public func start(settings: AppSettings) async throws {
+        library.removeOldDrafts()
+        await update(settings)
+        await state.start {
+            [
+                Task { await self.messages.pollLoop() },
+                Task {
+                    while !Task.isCancelled {
+                        await self.runDue()
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    }
+                }
+            ]
+        }
+        let tools = self.tools
+        let server = ToolSocketServer(path: paths.socketFile.path) { await tools.handle($0, from: $1) }
+        try server.start()
+        await state.set(server)
+    }
+
+    public func stop() async {
+        await state.stop()
+        await runs.stopAll()
+    }
+
+    // MARK: 到点的事
+
+    /// 运行到点的定时，发到点的提醒。返回启动的任务，测试时用来等它们结束。
+    @discardableResult
+    public func runDue(now: Date = Date()) async -> [Task<Void, Never>] {
+        let due = await scheduler.collectDue(now: now).map { due in Task { await self.run(due) } }
+        let reminders = await reminders.collectDue(now: now).map { reminder in Task { await self.deliver(reminder, now: now) } }
+        return due + reminders
+    }
+
+    /// 现在就跑一次，不影响原来的安排。
+    public func runNow(_ schedule: ScriptSchedule, of script: String) async {
+        await run(.init(script: script, schedule: schedule, planned: Date(), wasMissed: false))
+    }
+
+    private func run(_ due: Scheduler.Due) async {
+        let settings = await state.settings
+        let options = settings[script: due.script]
+        if due.wasMissed {
+            let reason = "原定 \(ScheduleParser.format(due.planned))，当时 Mac 在睡眠或者 BubbleShell 没开，错过了。"
+            await history.begin(
+                due.script, origin: .schedule, arguments: due.schedule.arguments.joined(separator: " "), outcome: .stopped, output: reason
+            )
+            if options.report != .never { await tellOwner("“\(due.script)”没有运行。\(reason)", settings) }
+            return
+        }
+        let report = await runs.run(.init(script: due.script, arguments: due.schedule.arguments, origin: .schedule))
+        guard options.report == .always || (options.report == .failures && report.outcome != .success), !report.isKnownOnPhone else { return }
+        let text = report.messageText.isEmpty ? "完成，没有输出。" : report.messageText
+        await tellOwner("“\(due.script)”\n\(text)", settings, in: report.run)
+    }
+
+    private func tellOwner(_ text: String, _ settings: AppSettings, in run: Int64? = nil) async {
+        guard let owner = settings.owner else { return }
+        let receipt = await messenger.reply(text, to: owner.handle)
+        if let run {
+            await history.note(.sent, text, person: owner.name, in: run, problem: receipt.status == .failed ? receipt.detail : nil)
+        }
+    }
+
+    private func deliver(_ reminder: Reminder, now: Date) async {
+        // 建了提醒以后被移出白名单的，不再发。
+        guard let person = await state.settings.contact(for: reminder.handle) else { return }
+        let isLate = now.timeIntervalSince(reminder.date) > 300
+        let text = isLate ? "提醒（原定 \(ScheduleParser.format(reminder.date))）：\(reminder.text)" : "提醒：\(reminder.text)"
+        let receipt = await messenger.send(text, to: person.handle)
+        if receipt.status == .failed { await history.log(.error, "提醒没发出去：\(reminder.text)。\(receipt.detail ?? "")", person: person.name) }
+    }
+}

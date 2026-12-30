@@ -43,19 +43,26 @@ actor FakeSender: MessageSending {
 actor FakeRunner: ProcessRunning {
     private(set) var requests: [ProcessRequest] = []
     private var result = ProcessResult(exitCode: 0, output: "ok")
+    private var gate: AsyncStream<Void>?
 
     func setResult(_ result: ProcessResult) { self.result = result }
 
-    func run(_ request: ProcessRequest) async throws -> ProcessResult {
-        requests.append(request)
-        return result
+    /// 之后的运行都停在半路，直到返回的 continuation 放行。
+    func hold() -> AsyncStream<Void>.Continuation {
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        gate = stream
+        return continuation
     }
-}
 
-struct FakeSystem: SystemInspecting {
-    func summary() async -> String { "状态正常" }
-    func runningApps() async -> String { "备忘录" }
-    func addresses() async -> String { "en0：192.168.1.2" }
+    func run(_ request: ProcessRequest) async throws -> ProcessResult {
+        // 查 PATH 的那一次不算脚本运行。
+        if request.arguments.last?.contains("BUBBLESHELL_PATH") == true {
+            return ProcessResult(exitCode: 0, output: "欢迎\nBUBBLESHELL_PATH=/custom/bin:/usr/bin\n")
+        }
+        requests.append(request)
+        if let gate { for await _ in gate { break } }
+        return Task.isCancelled ? ProcessResult(exitCode: 15, output: "", ending: .cancelled) : result
+    }
 }
 
 actor FakeLLM: LLMClient {
@@ -67,40 +74,63 @@ actor FakeLLM: LLMClient {
     }
 }
 
-/// 搭好一整套，用假的收发件和假的命令执行。
+/// 搭好一整套，用假的收发件，默认也用假的命令执行。
 struct Harness {
     let source = FakeMessageSource()
     let sender = FakeSender()
     let runner = FakeRunner()
     let llm = FakeLLM()
-    let scheduler = TaskScheduler(file: nil)
-    let history = HistoryStore(file: nil)
-    let gateway: MessageGateway
-    let engine: AgentEngine
-    let scripts: URL
+    let core: BubbleCore
+    let paths: AppPaths
 
-    static let owner = "+8613800138000"
+    static let owner = Contact(name: "我", handle: "+8613800138000", isOwner: true)
+    static let friend = Contact(name: "小明", handle: "xiaoming@example.com")
 
-    static func configuration(permissions: Set<Permission> = Set(Permission.allCases)) -> AgentConfiguration {
-        var configuration = AgentConfiguration()
-        configuration.contacts = [Contact(name: "我", handle: owner, permissions: permissions)]
-        return configuration
+    /// 打开了收消息，白名单里有我和小明。
+    static var settings: AppSettings {
+        var settings = AppSettings()
+        settings.messaging.isReceiving = true
+        settings.contacts = [owner, friend]
+        settings.llm.isEnabled = true
+        settings.llm.model = "test"
+        return settings
     }
 
-    init(configuration: AgentConfiguration = Harness.configuration()) throws {
-        scripts = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
-        gateway = MessageGateway(sender: sender, source: source, confirmationTimeout: 0.2, confirmationInterval: 0.02)
+    init(settings: AppSettings = Harness.settings, usesRealProcesses: Bool = false) throws {
+        // 套接字的路径不能太长，所以不用系统给的临时目录。
+        paths = AppPaths(root: URL(fileURLWithPath: "/tmp/bs-\(UUID().uuidString.prefix(8))", isDirectory: true))
+        try paths.prepare()
         let llm = self.llm
-        engine = AgentEngine(configuration: configuration, dependencies: .init(
-            source: source, gateway: gateway, runner: runner, jobs: JobManager(runner: runner),
-            scripts: ScriptLibrary(directory: scripts), scheduler: scheduler, system: FakeSystem(), history: history,
-            makeLLM: { _ in llm }, cursorFile: nil
+        core = BubbleCore(settings: settings, dependencies: .init(
+            paths: paths, runner: usesRealProcesses ? SystemProcessRunner() : runner, source: source, sender: sender,
+            historyFile: nil, confirmationTimeout: 0.2, makeLLM: { _ in llm }
         ))
     }
 
+    func cleanUp() { try? FileManager.default.removeItem(at: paths.root) }
+
+    /// 写一个脚本，并让我能用指令名触发它。
+    func add(_ name: String, _ text: String = "#!/bin/bash\n", permissions: Int = 0o644) throws {
+        let url = paths.scriptsDirectory.appendingPathComponent(name)
+        try Data(text.utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
+    }
+
+    func receive(_ text: String, from contact: Contact = Harness.owner, now: Date = Date()) async {
+        await core.messages.handle(Self.message(text, from: contact.handle, date: now), now: now)
+    }
+
+    /// 等到有问题在等回答。
+    func nextQuestion(after id: Int = 0) async throws -> Question {
+        for _ in 0..<500 {
+            if let question = await core.questions.questions.last, question.id > id { return question }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        throw ReasonError("一直没有等到提问")
+    }
+
     static func message(
-        _ text: String, from sender: String = owner, service: String = "iMessage",
+        _ text: String, from sender: String = owner.handle, service: String = "iMessage",
         date: Date = Date(), isGroup: Bool = false, rowID: Int64 = 1
     ) -> IncomingMessage {
         IncomingMessage(
@@ -108,4 +138,20 @@ struct Harness {
             date: date, chatGUID: "any;-;\(sender)", isGroup: isGroup
         )
     }
+}
+
+extension AppSettings {
+    /// 让这些人能用指令名触发一个脚本。
+    mutating func allow(_ people: [Contact], _ script: String, words: [String], kind: MessageTrigger.Kind = .command) {
+        self[script: script].message = MessageTrigger(kind: kind, words: words, allowed: Set(people.map(\.id)))
+    }
+}
+
+/// 最多等 10 秒，直到条件成立。
+func waitUntil(_ isTrue: () async -> Bool) async throws {
+    for _ in 0..<1000 {
+        if await isTrue() { return }
+        try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    throw ReasonError("等了很久条件也没有成立")
 }

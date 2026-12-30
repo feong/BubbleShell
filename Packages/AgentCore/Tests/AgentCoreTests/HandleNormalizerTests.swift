@@ -25,7 +25,7 @@ final class HandleNormalizerTests: XCTestCase {
     }
 
     func testContactNeedsExactMatch() {
-        let configuration = Harness.configuration()
+        let configuration = Harness.settings
         XCTAssertNotNil(configuration.contact(for: "+86 13800138000"))
         XCTAssertNil(configuration.contact(for: "+113800138000"))
         XCTAssertNil(configuration.contact(for: "13800138000"))

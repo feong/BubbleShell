@@ -25,7 +25,15 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>用来通过“信息”发送回复，以及接口收到的消息。</string>
+	<string>要通过“信息”发 iMessage，或者你的脚本要控制这个 app。</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>你的脚本要用到这个文件夹。</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>你的脚本要用到这个文件夹。</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>你的脚本要用到这个文件夹。</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>你的脚本要用到这个磁盘。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用来连接你在局域网里运行的大模型服务。</string>
 	<key>NSAppTransportSecurity</key>

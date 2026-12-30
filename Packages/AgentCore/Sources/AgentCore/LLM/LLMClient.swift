@@ -53,9 +53,9 @@ public struct URLSessionTransport: HTTPTransport {
 public enum LLMClientFactory {
     /// 设置不完整时抛出错误，说明缺什么。
     public static func make(
-        configuration: LLMConfiguration, apiKey: String?, transport: HTTPTransport = URLSessionTransport()
+        settings configuration: LLMSettings, apiKey: String?, transport: HTTPTransport = URLSessionTransport()
     ) throws -> LLMClient {
-        guard configuration.enabled else { throw LLMError.notConfigured("在 app 的“大模型”页打开它") }
+        guard configuration.isEnabled else { throw LLMError.notConfigured("要先在设置里打开") }
         let model = configuration.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !model.isEmpty else { throw LLMError.notConfigured("还没填模型名") }
         let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -112,7 +112,7 @@ enum LLMHTTP {
 
 /// POST {base}/chat/completions
 struct OpenAICompatibleClient: LLMClient {
-    let configuration: LLMConfiguration
+    let configuration: LLMSettings
     let model: String
     let apiKey: String
     let transport: HTTPTransport
@@ -168,7 +168,7 @@ struct OpenAICompatibleClient: LLMClient {
 
 /// POST {base}/v1/messages
 struct AnthropicClient: LLMClient {
-    let configuration: LLMConfiguration
+    let configuration: LLMSettings
     let model: String
     let apiKey: String
     let transport: HTTPTransport

@@ -11,16 +11,20 @@ APP="$PWD/dist/BubbleShell.app"
 WORK="$(mktemp -d)"
 [ -e "$DB" ] || { echo "这台机器上没有消息库，跳过"; exit 0; }
 
-cat > "$WORK/config.json" <<'JSON'
-{ "opensMessagesAtLaunch": false, "preventsSleep": false, "contacts": [
-  { "id": "00000000-0000-0000-0000-000000000001", "name": "测试", "handle": "+15555550100",
-    "permissions": ["query", "script", "shell", "schedule", "ai"] } ] }
+mkdir "$WORK/Scripts"
+cp Packages/AgentCore/Sources/AgentCore/Examples/命令.sh "$WORK/Scripts/"
+cat > "$WORK/settings.json" <<'JSON'
+{ "messaging": { "isReceiving": true, "opensMessagesAtLaunch": false },
+  "contacts": [ { "id": "00000000-0000-0000-0000-000000000001", "name": "测试", "handle": "+15555550100", "isOwner": true } ],
+  "scripts": { "命令.sh": { "message": { "kind": "command", "words": ["命令", "sh"], "allowed": ["00000000-0000-0000-0000-000000000001"] } } } }
 JSON
 
 open -n --env BUBBLESHELL_HOME="$WORK" "$APP"
 for _ in $(seq 1 40); do [ -e "$WORK/cursor.json" ] && break; sleep 1; done
 PID="$(pgrep -n -f "$APP/Contents/MacOS/BubbleShell")"
-trap 'kill "$PID" 2>/dev/null || true' EXIT
+# 系统自带的旧版 bash 在用到没定义的变量时会退出，却返回成功，所以没走到最后一律算失败。
+PASSED=""
+trap 'kill "$PID" 2>/dev/null || true; [ -n "$PASSED" ] || exit 1' EXIT
 [ -e "$WORK/cursor.json" ] || { echo "失败：读不到消息库"; exit 1; }
 
 history() { sqlite3 "$WORK/history.sqlite" "$1"; }
@@ -58,14 +62,16 @@ receive 3 +15555550100 SMS 45 "/sh touch $WORK/sms"
 receive 4 +15555550100 iMessage 43 "/sh touch $WORK/group"
 
 for _ in $(seq 1 20); do
-  [ "$(history "SELECT COUNT(*) FROM entries WHERE kind = 'blocked'")" = 3 ] \
-    && [ "$(history "SELECT COUNT(*) FROM entries WHERE kind = 'command' AND outcome = 'success'")" = 1 ] && break
+  [ "$(history "SELECT COUNT(*) FROM events WHERE kind = 'blocked'")" = 3 ] \
+    && [ "$(history "SELECT COUNT(*) FROM runs WHERE outcome = 'success'")" = 1 ] && break
   sleep 1
 done
 
 echo "历史："
-history "SELECT kind, COALESCE(peer, ''), text, COALESCE(detail, ''), outcome FROM entries"
-[ "$(history "SELECT detail FROM entries WHERE kind = 'command' AND outcome = 'success'")" = "中文 42" ] || { echo "失败：没有执行收到的命令"; exit 1; }
-[ "$(history "SELECT COUNT(*) FROM entries WHERE kind = 'blocked'")" = 3 ] || { echo "失败：该拦的没有拦"; exit 1; }
+history "SELECT script, origin, COALESCE(person, ''), arguments, COALESCE(output, ''), outcome FROM runs"
+history "SELECT kind, COALESCE(person, ''), text FROM events"
+[ "$(history "SELECT output FROM runs WHERE outcome = 'success'")" = "中文 42" ] || { echo "失败：没有执行收到的命令"; exit 1; }
+[ "$(history "SELECT COUNT(*) FROM events WHERE kind = 'blocked'")" = 3 ] || { echo "失败：该拦的没有拦"; exit 1; }
 for name in stranger sms group; do [ ! -e "$WORK/$name" ] || { echo "失败：执行了不该执行的 $name"; exit 1; }; done
+PASSED=yes
 echo "通过：白名单里的 iMessage 会执行，陌生人、短信和群聊不会"
