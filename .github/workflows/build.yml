@@ -3,8 +3,7 @@ name: 编译和测试
 on:
   push:
     branches: [main]
-    tags: ["v*"]
-    # 只改说明不用重新编译。推送标签时不看这一条。
+    # 只改说明不用重新编译。
     paths-ignore: ["**.md", "docs/**"]
   pull_request:
   workflow_dispatch:
@@ -81,50 +80,3 @@ jobs:
 
       - name: 用假消息检查接收
         run: ./scripts/receive-test.sh
-
-  # 推送 v 开头的标签时，前面都通过了才发布。
-  release:
-    name: 发布到 Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, build, launch-intel]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-      actions: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: 核对版本号
-        run: |
-          grep -q "MARKETING_VERSION = ${TAG#v};" BubbleShell.xcodeproj/project.pbxproj \
-            || { echo "标签 $TAG 和工程里的版本号不一致"; exit 1; }
-
-      - name: 取回这次编译的成品
-        run: |
-          gh run download "$GITHUB_RUN_ID" --name BubbleShell --dir dist
-          cd dist && sha256sum BubbleShell.zip | tee BubbleShell.zip.sha256
-
-      - name: 发布
-        run: |
-          awk -v heading="## ${TAG#v}" '$0 == heading {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
-          cat .github/release-footer.md >> notes.md
-          options=()
-          # 1.0 之前的版本标成预发布。
-          case "$TAG" in v0.*) options+=(--prerelease) ;; esac
-          gh release create "$TAG" dist/BubbleShell.zip dist/BubbleShell.zip.sha256 \
-            --title "BubbleShell ${TAG#v}" --notes-file notes.md --verify-tag "${options[@]}"
-
-      # 不带登录信息，和普通用户一样从公开地址下载。
-      - name: 核对能下载
-        env:
-          BASE: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}
-        run: |
-          mkdir -p check && cd check
-          curl -fsSL --retry 5 --retry-all-errors -O "$BASE/BubbleShell.zip" -O "$BASE/BubbleShell.zip.sha256"
-          sha256sum -c BubbleShell.zip.sha256
-          cmp BubbleShell.zip ../dist/BubbleShell.zip
-          unzip -tq BubbleShell.zip

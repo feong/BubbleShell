@@ -6,7 +6,7 @@
 - 启动检查：`./scripts/smoke-test.sh`
 - 每次推送和 PR 都会在 GitHub 的 macOS 机器上自动跑以上三步，成品在那次运行的 Artifacts 里。Apple 芯片和 Intel 各启动一次，并往测试机器的消息库里写几条假消息，检查能不能收到、该拦的有没有拦住。这一步（`scripts/receive-test.sh`）会改消息库，不要在自己的 Mac 上跑。
 - 改了界面后，在 Actions 页手动运行"更新界面截图"，截图会放到 `screenshots` 分支。
-- 发布新版本：改 Xcode 工程里的 `MARKETING_VERSION` 和 `CHANGELOG.md`，推送对应的标签，例如 `v0.2.0`。测试和编译都通过后会自动发布到 Releases。
+- 发布新版本：改 Xcode 工程里的 `MARKETING_VERSION` 和 `CHANGELOG.md`，推到 main，等"编译和测试"变绿，再到 Actions 页运行"发布新版本"。它把检查通过的那份成品放到 Releases，并从公开地址再下载一次核对。
 
 几条约定：
 

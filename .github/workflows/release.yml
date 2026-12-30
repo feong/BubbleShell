@@ -1,0 +1,75 @@
+name: 发布新版本
+
+# 在 Actions 页点"Run workflow"运行，由仓库的主人决定什么时候发布。
+# 不重新编译，直接用"编译和测试"已经检查通过的那一份成品。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    name: 发布到 Releases
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 50
+          persist-credentials: false
+
+      - name: 确定版本号
+        run: |
+          VERSION="$(sed -nE 's/.*MARKETING_VERSION = ([0-9.]+);.*/\1/p' BubbleShell.xcodeproj/project.pbxproj | sort -u)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::工程里的版本号不对：$VERSION"; exit 1; }
+          grep -qx "## $VERSION" CHANGELOG.md || { echo "::error::CHANGELOG.md 里没有 $VERSION"; exit 1; }
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::v$VERSION 已经发布过了，请先改版本号"; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: 取回检查通过的成品
+        run: |
+          RUN=""
+          for SHA in $(git rev-list -n 40 HEAD); do
+            RUN="$(gh run list --workflow build.yml --branch main --commit "$SHA" --status success \
+              --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+            [ -n "$RUN" ] && break
+            # 只改了说明或工作流的提交不影响成品，接着往前找。
+            git diff --quiet "$SHA^" "$SHA" -- . ':(exclude)*.md' ':(exclude)docs' ':(exclude).github' \
+              || { echo "::error::最新的代码还没有通过“编译和测试”，等它变绿再发布"; exit 1; }
+          done
+          [ -n "$RUN" ] || { echo "::error::没有找到检查通过的成品"; exit 1; }
+          echo "用的是第 $RUN 次运行的成品"
+          gh run download "$RUN" --name BubbleShell --dir dist
+          cd dist && sha256sum BubbleShell.zip | tee BubbleShell.zip.sha256
+
+      - name: 发布
+        run: |
+          awk -v heading="## $VERSION" '$0 == heading {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          cat .github/release-footer.md >> notes.md
+          options=()
+          # 1.0 之前的版本标成预发布。
+          case "$VERSION" in 0.*) options+=(--prerelease) ;; esac
+          gh release create "v$VERSION" dist/BubbleShell.zip dist/BubbleShell.zip.sha256 \
+            --title "BubbleShell $VERSION" --notes-file notes.md --target "$GITHUB_SHA" "${options[@]}"
+
+      # 不带登录信息，和普通用户一样从公开地址下载。
+      - name: 核对能下载
+        run: |
+          BASE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          mkdir -p check && cd check
+          curl -fsSL --retry 5 --retry-all-errors -O "$BASE/BubbleShell.zip" -O "$BASE/BubbleShell.zip.sha256"
+          sha256sum -c BubbleShell.zip.sha256
+          cmp BubbleShell.zip ../dist/BubbleShell.zip
+          unzip -tq BubbleShell.zip
