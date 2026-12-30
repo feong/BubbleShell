@@ -82,4 +82,11 @@ page 7; shot 7-llm
 page 8; shot 8-api
 page 9; shot 9-settings
 page n; shot 10-new-task
-kill -0 "$PID"
+
+# 关掉窗口后 app 应该还在，再点程序坞图标（系统发的是同一个事件）窗口应该回来。
+ui -e 'key code 53' -e 'delay 1' -e 'keystroke "w" using command down'; sleep 3
+kill -0 "$PID" || { echo "失败：关掉窗口后 app 退出了"; exit 1; }
+[ "$(ui -e 'count windows')" = 0 ] || { echo "失败：窗口没有关掉"; exit 1; }
+open "$APP"; sleep 3
+[ "$(ui -e 'count windows')" = 1 ] || { echo "失败：窗口没有重新打开"; exit 1; }
+echo "通过：关掉窗口后继续运行，能重新打开"

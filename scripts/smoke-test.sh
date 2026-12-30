@@ -17,6 +17,9 @@ fail() {
   exit 1
 }
 
+# 签名坏了的话，下载的人会看到"已损坏"，连"仍要打开"都没有。
+codesign --verify --strict "$APP" || fail "签名不完整"
+
 open -n --env BUBBLESHELL_HOME="$WORK" --stdout "$WORK/output.log" --stderr "$WORK/output.log" "$APP" || fail "打不开 app"
 PID=""
 for _ in $(seq 1 20); do
