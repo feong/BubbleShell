@@ -48,4 +48,22 @@ final class SupportTests: XCTestCase {
         XCTAssertTrue(limiter.allow("b", limit: 1, now: now))
         XCTAssertTrue(limiter.allow("a", limit: 1, now: now.addingTimeInterval(61)))
     }
+
+    func testKeychainStoresReplacesAndDeletes() throws {
+        let service = "io.github.feong.BubbleShell.unit-test.\(UUID().uuidString)"
+        let store = KeychainSecretStore(service: service)
+        defer { try? store.setSecret(nil, for: .apiToken) }
+        XCTAssertFalse(store.hasSecret(for: .apiToken))
+        XCTAssertNil(store.secret(for: .apiToken))
+        do { try store.setSecret("第一个", for: .apiToken) } catch {
+            throw XCTSkip("这台机器上用不了钥匙串：\(error.localizedDescription)")
+        }
+        try store.setSecret("第二个", for: .apiToken)
+        XCTAssertTrue(store.hasSecret(for: .apiToken))
+        XCTAssertFalse(store.hasSecret(for: .webhookToken))
+        // 换一个实例读，确认真的写进了钥匙串，不是内存里的。
+        XCTAssertEqual(KeychainSecretStore(service: service).secret(for: .apiToken), "第二个")
+        try store.setSecret("", for: .apiToken)
+        XCTAssertNil(KeychainSecretStore(service: service).secret(for: .apiToken))
+    }
 }

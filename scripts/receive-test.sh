@@ -1,0 +1,69 @@
+#!/bin/bash
+# 往“信息”的数据库里写几条假消息，确认 app 真的能收到、核对身份并执行。
+# 会改动这台机器的消息库，所以只在 GitHub 的一次性机器上运行，不要在自己的 Mac 上跑。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "只能在 GitHub Actions 里运行"; exit 1; }
+
+DB="$HOME/Library/Messages/chat.db"
+APP="$PWD/dist/BubbleShell.app"
+WORK="$(mktemp -d)"
+[ -e "$DB" ] || { echo "这台机器上没有消息库，跳过"; exit 0; }
+
+cat > "$WORK/config.json" <<'JSON'
+{ "opensMessagesAtLaunch": false, "preventsSleep": false, "contacts": [
+  { "id": "00000000-0000-0000-0000-000000000001", "name": "测试", "handle": "+15555550100",
+    "permissions": ["query", "script", "shell", "schedule", "ai"] } ] }
+JSON
+
+open -n --env BUBBLESHELL_HOME="$WORK" "$APP"
+for _ in $(seq 1 40); do [ -e "$WORK/cursor.json" ] && break; sleep 1; done
+PID="$(pgrep -n -f "$APP/Contents/MacOS/BubbleShell")"
+trap 'kill "$PID" 2>/dev/null || true' EXIT
+[ -e "$WORK/cursor.json" ] || { echo "失败：读不到消息库"; exit 1; }
+
+history() { sqlite3 "$WORK/history.sqlite" "$1"; }
+
+# 新系统的消息正文只存在 attributedBody 里，用系统自己的归档方法生成同样的内容。
+archived() {
+  osascript -l JavaScript -e 'function run(argv) {
+    ObjC.import("Foundation")
+    const text = $.NSAttributedString.alloc.initWithString(argv[0])
+    return ObjC.unwrap($.NSArchiver.archivedDataWithRootObject(text).base64EncodedStringWithOptions(0))
+  }' "$1" | base64 -D | xxd -p | tr -d '\n'
+}
+
+# 参数：编号 地址 服务 会话类型（45 一对一，43 群聊） 正文
+receive() {
+  sqlite3 -cmd ".timeout 5000" "$DB" <<SQL
+DROP TRIGGER IF EXISTS verify_chat_insert;
+BEGIN;
+INSERT OR IGNORE INTO handle (id, service) VALUES ('$2', '$3');
+INSERT INTO chat (guid, style, chat_identifier, service_name) VALUES ('any;-;test-$1', $4, '$2', '$3');
+INSERT INTO message (guid, text, attributedBody, handle_id, service, date, is_from_me, is_finished)
+  VALUES ('test-$1', NULL, X'$(archived "$5")', (SELECT ROWID FROM handle WHERE id = '$2' AND service = '$3'), '$3',
+          (CAST(strftime('%s','now') AS INTEGER) - 978307200) * 1000000000, 0, 1);
+INSERT INTO chat_message_join (chat_id, message_id, message_date)
+  SELECT c.ROWID, m.ROWID, m.date FROM chat AS c, message AS m WHERE c.guid = 'any;-;test-$1' AND m.guid = 'test-$1';
+COMMIT;
+SQL
+}
+
+receive 1 +15555550100 iMessage 45 '/sh echo 中文 $((40 + 2))'
+receive 2 +15555550199 iMessage 45 "/sh touch $WORK/stranger"
+receive 3 +15555550100 SMS 45 "/sh touch $WORK/sms"
+receive 4 +15555550100 iMessage 43 "/sh touch $WORK/group"
+
+for _ in $(seq 1 20); do
+  [ "$(history "SELECT COUNT(*) FROM entries WHERE kind = 'blocked'")" = 3 ] \
+    && [ "$(history "SELECT COUNT(*) FROM entries WHERE kind = 'command' AND outcome = 'success'")" = 1 ] && break
+  sleep 1
+done
+
+echo "历史："
+history "SELECT kind, COALESCE(peer, ''), text, COALESCE(detail, ''), outcome FROM entries"
+[ "$(history "SELECT detail FROM entries WHERE kind = 'command' AND outcome = 'success'")" = "中文 42" ] || { echo "失败：没有执行收到的命令"; exit 1; }
+[ "$(history "SELECT COUNT(*) FROM entries WHERE kind = 'blocked'")" = 3 ] || { echo "失败：该拦的没有拦"; exit 1; }
+for name in stranger sms group; do [ ! -e "$WORK/$name" ] || { echo "失败：执行了不该执行的 $name"; exit 1; }; done
+echo "通过：白名单里的 iMessage 会执行，陌生人、短信和群聊不会"

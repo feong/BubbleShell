@@ -99,4 +99,12 @@ final class ScheduleTests: XCTestCase {
         let resumed = try await scheduler.setPaused(false, id: task.id, now: now.addingTimeInterval(100))
         XCTAssertEqual(resumed?.nextRun, now.addingTimeInterval(160))
     }
+
+    func testCronIsDescribedInPlainWords() throws {
+        XCTAssertEqual(try CronExpression("5 9 * * *").summary, "每天 9:05")
+        XCTAssertEqual(try CronExpression("30 18 * * 1-5").summary, "周一到周五 18:30")
+        XCTAssertEqual(try CronExpression("0 8 * * 0,3").summary, "每周三、日 8:00")
+        XCTAssertEqual(try CronExpression("*/10 8 * * *").summary, "cron */10 8 * * *")
+        XCTAssertEqual(try CronExpression("0 8 1 * *").summary, "cron 0 8 1 * *")
+    }
 }

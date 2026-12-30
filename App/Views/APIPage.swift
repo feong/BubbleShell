@@ -63,6 +63,7 @@ struct APIPage: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { model.loadTokens() }
     }
 
     private func tokenRow(_ title: String, _ value: String, regenerate: @escaping () -> Void) -> some View {

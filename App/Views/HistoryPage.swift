@@ -25,7 +25,7 @@ struct HistoryPage: View {
 
     var body: some View {
         HSplitView {
-            list.frame(minWidth: 280, idealWidth: 380, maxHeight: .infinity)
+            list.frame(minWidth: 280, idealWidth: 360, maxWidth: 460, maxHeight: .infinity)
             detail.frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
         }
         .searchable(text: $search, prompt: "搜索消息、命令和结果")

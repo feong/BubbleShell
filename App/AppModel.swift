@@ -121,8 +121,6 @@ final class AppModel: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
-        apiToken = ensureToken(.apiToken)
-        webhookToken = ensureToken(.webhookToken)
         updateSleepAssertion()
         refreshScripts()
         if configuration.opensMessagesAtLaunch { openMessagesInBackground() }
@@ -224,6 +222,7 @@ final class AppModel: ObservableObject {
 
     private func restartServer() {
         if configuration.api.enabled {
+            loadTokens()
             server.start(port: configuration.api.port, allowsLAN: configuration.api.allowsLAN)
         } else {
             server.stop()
@@ -250,8 +249,30 @@ final class AppModel: ObservableObject {
 
     // MARK: 令牌和密钥
 
-    private func ensureToken(_ key: SecretKey) -> String {
-        if let existing = secrets.secret(for: key), !existing.isEmpty { return existing }
+    /// 用到接口时才读令牌。换了新版后第一次读，系统会问是否允许访问钥匙串，不用接口的人不会遇到。
+    func loadTokens() {
+        guard !tokensRequested else { return }
+        tokensRequested = true
+        let secrets = self.secrets
+        Task {
+            // 系统弹窗期间会一直等着，不能在主线程上读。
+            let (api, webhook) = await Task.detached {
+                (secrets.secret(for: .apiToken), secrets.secret(for: .webhookToken))
+            }.value
+            apiToken = usableToken(api, .apiToken)
+            webhookToken = usableToken(webhook, .webhookToken)
+        }
+    }
+
+    private var tokensRequested = false
+
+    private func usableToken(_ existing: String?, _ key: SecretKey) -> String {
+        if let existing, !existing.isEmpty { return existing }
+        // 有但读不出来时不能悄悄换掉，不然其他应用手里的令牌就失效了。
+        if secrets.hasSecret(for: key) {
+            alertMessage = "读不出钥匙串里的接口令牌。请重新打开 BubbleShell，在系统弹窗里选“始终允许”，或者在“局域网接口”页换一个新的。"
+            return ""
+        }
         return makeToken(key)
     }
 
@@ -269,7 +290,7 @@ final class AppModel: ObservableObject {
     func regenerateAPIToken() { apiToken = makeToken(.apiToken) }
     func regenerateWebhookToken() { webhookToken = makeToken(.webhookToken) }
 
-    var hasLLMKey: Bool { !(secrets.secret(for: .llmAPIKey) ?? "").isEmpty }
+    var hasLLMKey: Bool { secrets.hasSecret(for: .llmAPIKey) }
 
     func setLLMKey(_ value: String) {
         do {

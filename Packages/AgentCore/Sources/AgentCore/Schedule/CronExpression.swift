@@ -31,6 +31,19 @@ public struct CronExpression: Equatable, Hashable, Sendable, Codable {
         weekdayIsRestricted = !fields[4].hasPrefix("*")
     }
 
+    /// 每天或每周固定时间的，说成"每天 9:00""每周一、三 9:00"。其他的照原样写。
+    public var summary: String {
+        guard let minute = minutes.first, minutes.count == 1, let hour = hours.first, hours.count == 1,
+              days.count == 31, !dayIsRestricted, months.count == 12
+        else { return "cron \(source)" }
+        let clock = String(format: "%d:%02d", hour, minute)
+        if weekdays.count == 7 { return "每天 \(clock)" }
+        if weekdays == [1, 2, 3, 4, 5] { return "周一到周五 \(clock)" }
+        let names = [(1, "一"), (2, "二"), (3, "三"), (4, "四"), (5, "五"), (6, "六"), (0, "日")]
+            .filter { weekdays.contains($0.0) }.map(\.1)
+        return "每周\(names.joined(separator: "、")) \(clock)"
+    }
+
     public init(from decoder: Decoder) throws {
         try self.init(decoder.singleValueContainer().decode(String.self))
     }

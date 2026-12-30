@@ -78,6 +78,9 @@ jobs:
           SCREENSHOT: ${{ runner.temp }}/screenshot.png
         run: ./scripts/smoke-test.sh
 
+      - name: 用假消息检查接收
+        run: ./scripts/receive-test.sh
+
       - name: 保存启动后的截图
         if: always()
         uses: actions/upload-artifact@v7

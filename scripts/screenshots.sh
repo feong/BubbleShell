@@ -39,7 +39,7 @@ INSERT INTO entries (date, kind, peer, text, detail, outcome, duration) VALUES
   (strftime('%s','now') - 600, 'blocked', '+15555550199', '不在白名单里，已忽略', NULL, 'noted', NULL);
 SQL
 NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-NEXT="$(date -u -v+1d +%Y-%m-%dT01:00:00Z)"
+NEXT="$(date -u -v+1d +%Y-%m-%dT09:00:00Z)"
 cat > "$WORK/schedule.json" <<JSON
 { "nextID": 3, "tasks": [
   { "id": 1, "owner": "+15555550100", "action": "/run 磁盘提醒", "spec": { "cron": { "_0": "0 9 * * *" } },

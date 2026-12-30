@@ -32,7 +32,7 @@ public enum ScheduleSpec: Codable, Equatable, Sendable {
         switch self {
         case .once(let date): return ScheduleParser.format(date)
         case .every(let seconds): return "每 \(ScheduleParser.describe(seconds: seconds))"
-        case .cron(let expression): return "cron \(expression.source)"
+        case .cron(let expression): return expression.summary
         }
     }
 }

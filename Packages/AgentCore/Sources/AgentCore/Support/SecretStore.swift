@@ -9,6 +9,8 @@ public enum SecretKey: String, CaseIterable, Sendable {
 
 public protocol SecretStoring: AnyObject, Sendable {
     func secret(for key: SecretKey) -> String?
+    /// 只看有没有存过，不读内容，所以系统不会弹窗。
+    func hasSecret(for key: SecretKey) -> Bool
     func setSecret(_ value: String?, for key: SecretKey) throws
 }
 
@@ -22,8 +24,12 @@ public struct KeychainError: LocalizedError {
 }
 
 /// 令牌和大模型密钥都存在登录钥匙串里，不写进配置文件。
+///
+/// 换了新版 app 后第一次读，系统会问是否允许。读过的留在内存里，每次打开 app 最多问一次。
 public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
     private let service: String
+    private let lock = NSLock()
+    private var cache: [SecretKey: String] = [:]
 
     public init(service: String) { self.service = service }
 
@@ -35,7 +41,17 @@ public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
         ]
     }
 
+    public func hasSecret(for key: SecretKey) -> Bool {
+        var request = query(for: key)
+        request[kSecReturnAttributes as String] = true
+        var item: CFTypeRef?
+        return SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess
+    }
+
     public func secret(for key: SecretKey) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = cache[key] { return cached }
         var request = query(for: key)
         request[kSecReturnData as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -43,25 +59,25 @@ public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
         guard SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess,
               let data = item as? Data
         else { return nil }
-        return String(data: data, encoding: .utf8)
+        cache[key] = String(data: data, encoding: .utf8)
+        return cache[key]
     }
 
     public func setSecret(_ value: String?, for key: SecretKey) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        // 先删再加，不用"更新"：旧版 app 存的条目，新版去改可能被系统拦下。
         let base = query(for: key)
-        guard let value, !value.isEmpty else {
-            let status = SecItemDelete(base as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status: status) }
-            return
-        }
-        let data = Data(value.utf8)
-        let update = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if update == errSecSuccess { return }
-        guard update == errSecItemNotFound else { throw KeychainError(status: update) }
+        let removal = SecItemDelete(base as CFDictionary)
+        guard removal == errSecSuccess || removal == errSecItemNotFound else { throw KeychainError(status: removal) }
+        cache[key] = nil
+        guard let value, !value.isEmpty else { return }
         var attributes = base
-        attributes[kSecValueData as String] = data
+        attributes[kSecValueData as String] = Data(value.utf8)
         attributes[kSecAttrLabel as String] = "BubbleShell"
         let add = SecItemAdd(attributes as CFDictionary, nil)
         guard add == errSecSuccess else { throw KeychainError(status: add) }
+        cache[key] = value
     }
 }
 
@@ -77,6 +93,8 @@ public final class InMemorySecretStore: SecretStoring, @unchecked Sendable {
         defer { lock.unlock() }
         return values[key]
     }
+
+    public func hasSecret(for key: SecretKey) -> Bool { secret(for: key) != nil }
 
     public func setSecret(_ value: String?, for key: SecretKey) throws {
         lock.lock()
