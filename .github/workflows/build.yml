@@ -16,23 +16,19 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Apple 芯片的机器有时要排很久的队，所以这种机器上的事都放在 build 一个任务里。
 jobs:
   test:
-    name: 单元测试（${{ matrix.os }}）
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15-intel, macos-26]
-    runs-on: ${{ matrix.os }}
+    name: 单元测试（macOS 15，Intel）
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - run: swift test --package-path Packages/AgentCore
 
-  # 成品同时支持 Apple 芯片和 Intel，在哪种机器上编译都一样。
   build:
-    name: 编译
-    runs-on: macos-26-intel
+    name: 测试、编译和启动（macOS 26，Apple 芯片）
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
@@ -41,6 +37,9 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
+
+      - name: 单元测试
+        run: swift test --package-path Packages/AgentCore
 
       - name: 编译 app
         run: ./scripts/build.sh
@@ -52,15 +51,17 @@ jobs:
           path: dist/BubbleShell.zip
           if-no-files-found: error
 
-  # 把同一份成品拿到两种芯片、两个版本的系统上各启动一次。
-  launch:
-    name: 启动检查（${{ matrix.os }}）
+      - name: 启动 app 检查一遍
+        run: ./scripts/smoke-test.sh
+
+      - name: 用假消息检查接收
+        run: ./scripts/receive-test.sh
+
+  # 把同一份成品拿到旧一版的系统和 Intel 机器上再检查一遍。
+  launch-intel:
+    name: 启动（macOS 15，Intel）
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15-intel, macos-26]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15-intel
     timeout-minutes: 15
     permissions:
       contents: read
@@ -76,26 +77,16 @@ jobs:
           ditto -x -k dist/BubbleShell.zip dist
 
       - name: 启动 app 检查一遍
-        env:
-          SCREENSHOT: ${{ runner.temp }}/screenshot.png
         run: ./scripts/smoke-test.sh
 
       - name: 用假消息检查接收
         run: ./scripts/receive-test.sh
 
-      - name: 保存启动后的截图
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: screenshot-${{ matrix.os }}
-          path: ${{ runner.temp }}/screenshot.png
-          if-no-files-found: ignore
-
   # 推送 v 开头的标签时，前面都通过了才发布。
   release:
     name: 发布到 Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, build, launch]
+    needs: [test, build, launch-intel]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
