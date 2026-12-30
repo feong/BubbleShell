@@ -26,23 +26,25 @@ trap 'kill "$PID" 2>/dev/null || true' EXIT
 history() { sqlite3 "$WORK/history.sqlite" "$1"; }
 
 # 新系统的消息正文只存在 attributedBody 里，用系统自己的归档方法生成同样的内容。
-archived() {
-  osascript -l JavaScript -e 'function run(argv) {
-    ObjC.import("Foundation")
-    const text = $.NSAttributedString.alloc.initWithString(argv[0])
-    return ObjC.unwrap($.NSArchiver.archivedDataWithRootObject(text).base64EncodedStringWithOptions(0))
-  }' "$1" | base64 -D | xxd -p | tr -d '\n'
-}
+cat > "$WORK/archive.swift" <<'SWIFT'
+import Foundation
+let part = NSAttributedString.Key("__kIMMessagePartAttributeName")
+let text = NSMutableAttributedString(string: CommandLine.arguments[1], attributes: [part: 0])
+print(NSArchiver.archivedData(withRootObject: text).map { String(format: "%02x", $0) }.joined())
+SWIFT
+swiftc -suppress-warnings -o "$WORK/archive" "$WORK/archive.swift"
 
 # 参数：编号 地址 服务 会话类型（45 一对一，43 群聊） 正文
 receive() {
+  local body
+  body="$("$WORK/archive" "$5")"
   sqlite3 -cmd ".timeout 5000" "$DB" <<SQL
 DROP TRIGGER IF EXISTS verify_chat_insert;
 BEGIN;
 INSERT OR IGNORE INTO handle (id, service) VALUES ('$2', '$3');
 INSERT INTO chat (guid, style, chat_identifier, service_name) VALUES ('any;-;test-$1', $4, '$2', '$3');
 INSERT INTO message (guid, text, attributedBody, handle_id, service, date, is_from_me, is_finished)
-  VALUES ('test-$1', NULL, X'$(archived "$5")', (SELECT ROWID FROM handle WHERE id = '$2' AND service = '$3'), '$3',
+  VALUES ('test-$1', NULL, X'$body', (SELECT ROWID FROM handle WHERE id = '$2' AND service = '$3'), '$3',
           (CAST(strftime('%s','now') AS INTEGER) - 978307200) * 1000000000, 0, 1);
 INSERT INTO chat_message_join (chat_id, message_id, message_date)
   SELECT c.ROWID, m.ROWID, m.date FROM chat AS c, message AS m WHERE c.guid = 'any;-;test-$1' AND m.guid = 'test-$1';
