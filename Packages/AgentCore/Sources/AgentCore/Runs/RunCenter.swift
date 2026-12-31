@@ -33,6 +33,10 @@ public actor RunCenter {
         public var timeoutSeconds: Int?
         /// AI 试运行时才有，包括它里面再运行的脚本。
         var rehearsal: Rehearsal?
+        /// AI 只给这一次试用的设置项。
+        var trialSettings: [String: String] = [:]
+        /// AI 想用真的密钥试，要先在 Mac 上问。
+        var wantsSecrets = false
 
         public init(
             script: String, arguments: [String] = [], origin: RunRecord.Origin,
@@ -43,7 +47,8 @@ public actor RunCenter {
 
         init(
             script: String, arguments: [String], origin: RunRecord.Origin, input: Data? = nil, trigger: Trigger? = nil,
-            draft: Data? = nil, asker: Contact? = nil, timeoutSeconds: Int? = nil, rehearsal: Rehearsal?
+            draft: Data? = nil, asker: Contact? = nil, timeoutSeconds: Int? = nil, rehearsal: Rehearsal?,
+            trialSettings: [String: String] = [:], wantsSecrets: Bool = false
         ) {
             self.script = script
             self.arguments = arguments
@@ -54,6 +59,8 @@ public actor RunCenter {
             self.asker = asker ?? trigger?.contact
             self.timeoutSeconds = timeoutSeconds
             self.rehearsal = rehearsal
+            self.trialSettings = trialSettings
+            self.wantsSecrets = wantsSecrets
         }
     }
 
@@ -72,6 +79,8 @@ public actor RunCenter {
         public var hasSpoken = false
         /// 是在 iPhone 上取消的，那边已经知道了。
         public var isKnownOnPhone = false
+        /// 必须填的设置项没填，所以没有运行。
+        public var isMissingSettings = false
     }
 
     /// 正在运行或者在等回答的一次。
@@ -124,6 +133,7 @@ public actor RunCenter {
     private let questions: QuestionCenter
     private let messenger: Messenger
     private let quiet: QuietMode
+    private let vault: ScriptVault
     private let environment: ShellEnvironment
     private let paths: AppPaths
     private var settings: AppSettings
@@ -132,7 +142,7 @@ public actor RunCenter {
 
     public init(
         settings: AppSettings, library: ScriptLibrary, runner: ProcessRunning, history: HistoryStore,
-        questions: QuestionCenter, messenger: Messenger, quiet: QuietMode, environment: ShellEnvironment, paths: AppPaths
+        questions: QuestionCenter, messenger: Messenger, quiet: QuietMode, vault: ScriptVault, environment: ShellEnvironment, paths: AppPaths
     ) {
         self.settings = settings
         self.library = library
@@ -141,6 +151,7 @@ public actor RunCenter {
         self.questions = questions
         self.messenger = messenger
         self.quiet = quiet
+        self.vault = vault
         self.environment = environment
         self.paths = paths
     }
@@ -222,6 +233,13 @@ public actor RunCenter {
             let run = await begin(name, arguments: given, outcome: .stopped, output: reason)
             return Report(run: run, script: name, outcome: .stopped, text: reason)
         }
+        let chosen = script.settings.map { choose($0, for: name, request) }
+        let missing = chosen.filter { $0.source == .missing }
+        if !missing.isEmpty {
+            let reason = Self.explain(missing, isTrial: request.rehearsal != nil)
+            let run = await begin(name, arguments: given, outcome: .stopped, output: reason)
+            return Report(run: run, script: name, outcome: .stopped, text: reason, isMissingSettings: true)
+        }
 
         let run = await begin(name, arguments: given, outcome: .waiting)
         let context = Context(
@@ -236,21 +254,28 @@ public actor RunCenter {
         }
 
         do {
-            if origin.isAutomatic, options.asksFirst {
-                _ = try await ask(origin == .agent ? .confirmTrial : .confirm, in: context, contact: settings.owner)
+            // AI 要用真的密钥时，不管设没设"先问我"，每次都问。
+            let secrets = request.wantsSecrets ? chosen.filter { $0.value == nil }.map(\.setting.question) : []
+            if origin.isAutomatic, options.asksFirst || !secrets.isEmpty {
+                _ = try await ask(origin == .agent ? .confirmTrial(secrets: secrets) : .confirm, in: context, contact: settings.owner)
             }
             let values = try await complete(request.arguments, for: script, in: context)
             await history.start(run, arguments: values.map(ShellText.quote).joined(separator: " "))
             let process = try await process(
-                script, arguments: values, in: context, input: request.input, trigger: request.trigger,
+                script, arguments: values, settings: try await self.values(of: chosen, for: name, in: context, allowsSecrets: request.wantsSecrets),
+                in: context, input: request.input, trigger: request.trigger,
                 timeout: request.timeoutSeconds ?? options.timeoutSeconds ?? settings.general.timeoutSeconds
             )
             let result = try await launch(process, in: context)
-            let text = Self.describe(result, timeout: process.timeout)
+            let text = vault.mask(Self.describe(result, timeout: process.timeout))
             let outcome = Self.outcome(of: result)
             await history.finish(run, output: String(text.prefix(Self.maximumRecordedOutput)), outcome: outcome, duration: result.duration)
+            // 别的程序和脚本拿到的是原样的输出，它们可能就是要用这个。其他地方都遮掉。
+            let isRaw = (origin == .external || origin == .script) && request.rehearsal == nil
             return Report(
-                run: run, script: name, outcome: outcome, text: text, output: result.output, errorOutput: result.errorOutput,
+                run: run, script: name, outcome: outcome, text: text,
+                output: isRaw ? result.output : vault.mask(result.output),
+                errorOutput: isRaw ? result.errorOutput : vault.mask(result.errorOutput),
                 exitCode: result.ending == .exited ? result.exitCode : ExternalResult.wasStopped,
                 hasSpoken: entries[context.token]?.hasSpoken ?? false
             )
@@ -277,7 +302,7 @@ public actor RunCenter {
     }
 
     private func process(
-        _ script: ScriptInfo, arguments: [String], in context: Context, input: Data?, trigger: Trigger?, timeout: Int
+        _ script: ScriptInfo, arguments: [String], settings values: [String: String], in context: Context, input: Data?, trigger: Trigger?, timeout: Int
     ) async throws -> ProcessRequest {
         let command = try library.command(for: script, arguments: arguments)
         var variables = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("BUBBLESHELL_") }
@@ -285,6 +310,7 @@ public actor RunCenter {
         // 图形 app 启动时没有语言设置，不补上的话中文文件名会变成问号。
         if variables["LANG"] == nil { variables["LANG"] = "zh_CN.UTF-8" }
         variables["TERM"] = "dumb"
+        variables.merge(values) { _, new in new }
         variables["BUBBLE_TOKEN"] = context.token
         variables["BUBBLE_SOCKET"] = paths.socketFile.path
         variables["BUBBLE_RUN"] = context.origin.variable
@@ -300,6 +326,65 @@ public actor RunCenter {
             input: input, separatesErrors: true, clock: context.clock,
             started: { box?.set($0) }
         )
+    }
+
+    // MARK: 设置项
+
+    /// 试运行时先用 AI 给的值。密钥没填也能试，到时不给就是了。
+    private func choose(_ setting: ScriptSetting, for script: String, _ request: Request) -> ResolvedSetting {
+        if let text = request.trialSettings[setting.name] {
+            do { return ResolvedSetting(setting: setting, source: .own, value: try setting.value(from: text)) } catch {
+                return ResolvedSetting(setting: setting, source: .missing, problem: "给的“\(text)”不合适，\(error.localizedDescription)")
+            }
+        }
+        var chosen = settings.resolve(setting, of: script)
+        if request.rehearsal != nil, setting.kind == .secret, chosen.source == .missing {
+            request.rehearsal?.note("密钥 \(setting.name) 还没有填，这次是空的")
+            chosen.source = .standard
+            chosen.value = ""
+        }
+        return chosen
+    }
+
+    private static func explain(_ missing: [ResolvedSetting], isTrial: Bool) -> String {
+        let items = missing.map { item in
+            let question = item.setting.question == item.setting.name ? item.setting.name : "\(item.setting.question)（\(item.setting.name)）"
+            return item.problem.map { "\(question)，\($0)" } ?? question
+        }
+        let advice = isTrial
+            ? "试运行可以在 settings 里给一个试用的值；正式用的要请用户在 BubbleShell 里这个脚本的页面上填。"
+            : "请在 BubbleShell 里这个脚本的页面上填好。"
+        return "还有 \(missing.count) 项设置没填，没有运行：\n" + items.map { "- \($0)" }.joined(separator: "\n") + "\n" + advice
+    }
+
+    /// 交给脚本的环境变量。密钥这时才去钥匙串里取。
+    private func values(
+        of chosen: [ResolvedSetting], for script: String, in context: Context, allowsSecrets: Bool = false
+    ) async throws -> [String: String] {
+        var variables: [String: String] = [:]
+        // 时长另带的 _SECONDS 先放，真的有同名设置项时让它盖掉。
+        for item in chosen {
+            guard let value = item.value else { continue }
+            variables.merge(item.setting.variables(for: value)) { old, _ in old }
+        }
+        for item in chosen { if let value = item.value { variables[item.setting.name] = item.setting.variables(for: value)[item.setting.name] } }
+
+        let secrets = chosen.filter { $0.value == nil }
+        guard !secrets.isEmpty else { return variables }
+        if let rehearsal = context.rehearsal, !allowsSecrets {
+            for item in secrets {
+                variables[item.setting.name] = ""
+                rehearsal.note("没有把密钥 \(item.setting.name) 交给脚本，这次是空的。要用真的，加上 use_secrets，用户同意了才给")
+            }
+            return variables
+        }
+        let wanted = secrets.map { (name: $0.setting.name, script: $0.source == .own ? script : nil) }
+        let found = try await vault.perform { try $0.values(wanted) }
+        for item in secrets {
+            guard let value = found[item.setting.name] else { throw ReasonError("钥匙串里没有“\(item.setting.question)”，请重新填一次。") }
+            variables[item.setting.name] = value
+        }
+        return variables
     }
 
     private func launch(_ request: ProcessRequest, in context: Context) async throws -> ProcessResult {
@@ -411,18 +496,24 @@ public actor RunCenter {
                 }
                 return value
             }
+            let chosen = script.settings.map { settings.resolve($0, of: script.fileName) }
+            let missing = chosen.filter { $0.source == .missing }
+            guard missing.isEmpty else { throw ReasonError(Self.explain(missing, isTrial: false)) }
             let context = Context(
                 token: TokenGenerator.make(), run: nil, script: script.fileName, origin: .panel, person: nil, clock: RunClock()
             )
             entries[context.token] = Entry(context: context, process: ProcessBox(), startedAt: Date(), isWaiting: false)
             defer { entries[context.token] = nil }
-            let request = try await process(script, arguments: values, in: context, input: nil, trigger: nil, timeout: Self.panelTimeout)
+            let request = try await process(
+                script, arguments: values, settings: try await self.values(of: chosen, for: script.fileName, in: context), in: context,
+                input: nil, trigger: nil, timeout: Self.panelTimeout
+            )
             let result = try await launch(request, in: context)
             switch result.ending {
             case .exited where result.exitCode == 0:
-                return result.outputWasTruncated ? .failed("输出太长，画不出来。") : .output(result.output)
+                return result.outputWasTruncated ? .failed("输出太长，画不出来。") : .output(vault.mask(result.output))
             default:
-                return .failed(Self.describe(result, timeout: request.timeout))
+                return .failed(vault.mask(Self.describe(result, timeout: request.timeout)))
             }
         } catch {
             return .failed(error.localizedDescription)

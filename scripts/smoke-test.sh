@@ -11,7 +11,8 @@ WORK="$(mktemp -d)"
 export BUBBLESHELL_HOME="$WORK"
 mkdir "$WORK/Scripts"
 cat > "$WORK/settings.json" <<JSON
-{ "api": { "isEnabled": true, "allowsLAN": false, "port": $PORT }, "agent": { "isEnabled": true } }
+{ "api": { "isEnabled": true, "allowsLAN": false, "port": $PORT }, "agent": { "isEnabled": true },
+  "scripts": { "设置.sh": { "values": { "KEEP": "3" } } }, "variables": [ { "id": "00000000-0000-0000-0000-000000000001", "name": "CITY", "note": "", "kind": "text", "value": "上海" } ] }
 JSON
 
 fail() {
@@ -58,9 +59,19 @@ CODE=0
 OUTPUT="$("$TOOL" run 回声 'a  b' '$(id)' 2>"$WORK/errors")" || CODE=$?
 [ "$OUTPUT" = $'[a  b][$(id)] external\n回声.sh' ] || fail "从命令行运行脚本，输出不对：$OUTPUT"
 [ "$CODE" = 7 ] && [ "$(cat "$WORK/errors")" = 警告 ] || fail "退出码或错误信息不对：$CODE"
+
+# 设置项：单独填的、共用的、默认的都交给脚本；必须填的没填就不运行。
+printf '%s\n' '#!/bin/bash' '# @setting KEEP number 几份？' '# @setting CITY text 哪里？' '# @setting EVERY duration 多久？ default=90m' \
+  'echo "$KEEP|$CITY|$EVERY|$EVERY_SECONDS"' > "$WORK/Scripts/设置.sh"
+OUTPUT="$("$TOOL" run 设置)"
+[ "$OUTPUT" = "3|上海|90m|5400" ] || fail "交给脚本的设置不对：$OUTPUT"
+printf '%s\n' '#!/bin/bash' '# @setting TARGET folder 放到哪里？' 'echo 不该运行' > "$WORK/Scripts/没填.sh"
+OUTPUT="$("$TOOL" run 没填 2>&1)" && fail "设置没填也运行了"
+[[ "$OUTPUT" == *"放到哪里？（TARGET）"* ]] || fail "没说清楚哪项设置没填：$OUTPUT"
+rm "$WORK/Scripts/设置.sh" "$WORK/Scripts/没填.sh"
 if "$WORK/bin/bubble" send x 2>"$WORK/errors"; then fail "脚本以外的程序也能发消息"; fi
 [[ "$(cat "$WORK/errors")" == *"只有 BubbleShell 运行的脚本才能用"* ]] || fail "拒绝的理由不对：$(cat "$WORK/errors")"
-[ "$(sqlite3 "$WORK/history.sqlite" "SELECT script || outcome FROM runs")" = 回声.shfailed ] || fail "没有记进历史"
+[ "$(sqlite3 "$WORK/history.sqlite" "SELECT script || outcome FROM runs WHERE script = '回声.sh'")" = 回声.shfailed ] || fail "没有记进历史"
 
 # 像 AI 工具那样接上 MCP。app 所在的文件夹名字里有空格和中文也要行。
 mkdir "$WORK/我的 应用"

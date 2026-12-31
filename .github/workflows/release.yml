@@ -96,6 +96,9 @@ jobs:
       - name: 走一遍主要的操作
         run: ./scripts/screenshots.sh "$RUNNER_TEMP/screenshots"
 
+      - name: 走一遍脚本的设置和共用变量
+        run: ./scripts/settings-test.sh "$RUNNER_TEMP/screenshots"
+
       - name: 走一遍授权引导
         run: ./scripts/guide-test.sh "$RUNNER_TEMP/screenshots"
 

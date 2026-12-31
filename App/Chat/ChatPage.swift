@@ -70,8 +70,9 @@ struct ChatPage: View {
                     }
                 }
             } else {
-                HSplitView {
-                    list.frame(minWidth: 200, idealWidth: 240, maxWidth: 280, maxHeight: .infinity)
+                HStack(spacing: 0) {
+                    list.frame(width: 240).frame(maxHeight: .infinity)
+                    Divider().ignoresSafeArea(edges: .top)
                     Group {
                         if let person = shown.first(where: { $0.id == model.selectedChat }) {
                             ChatView(person: person, search: isNamed(person) ? "" : words).id(person.id)
@@ -80,7 +81,6 @@ struct ChatPage: View {
                         }
                     }
                     .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
-                    .layoutPriority(1)
                 }
             }
         }

@@ -80,6 +80,7 @@ struct Harness {
     let sender = FakeSender()
     let runner = FakeRunner()
     let llm = FakeLLM()
+    let secrets = InMemorySecretStore()
     let core: BubbleCore
     let paths: AppPaths
 
@@ -103,7 +104,7 @@ struct Harness {
         let llm = self.llm
         core = BubbleCore(settings: settings, dependencies: .init(
             paths: paths, runner: usesRealProcesses ? SystemProcessRunner() : runner, source: source, sender: sender,
-            historyFile: nil, confirmationTimeout: 0.2, makeLLM: { _ in llm }
+            historyFile: nil, confirmationTimeout: 0.2, secrets: secrets, makeLLM: { _ in llm }
         ))
     }
 

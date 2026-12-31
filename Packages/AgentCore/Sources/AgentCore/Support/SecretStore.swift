@@ -5,6 +5,8 @@ public enum SecretKey: String, CaseIterable, Sendable {
     case llmAPIKey = "llm-api-key"
     case apiToken = "api-token"
     case webhookToken = "webhook-token"
+    /// 脚本设置项里的全部密钥，见 ScriptVault。
+    case scriptSecrets = "script-secrets"
 }
 
 public protocol SecretStoring: AnyObject, Sendable {

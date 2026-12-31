@@ -14,6 +14,7 @@ public actor ToolService {
     private let reminders: ReminderStore
     private let quiet: QuietMode
     private let desk: ScriptDesk
+    private let vault: ScriptVault
     private let makeLLM: @Sendable (LLMSettings) throws -> LLMClient
     private var settings: AppSettings
     private var limiter = RateLimiter()
@@ -23,7 +24,7 @@ public actor ToolService {
 
     public init(
         settings: AppSettings, library: ScriptLibrary, runs: RunCenter, messages: MessageCenter, messenger: Messenger,
-        reminders: ReminderStore, quiet: QuietMode, desk: ScriptDesk, makeLLM: @escaping @Sendable (LLMSettings) throws -> LLMClient
+        reminders: ReminderStore, quiet: QuietMode, desk: ScriptDesk, vault: ScriptVault, makeLLM: @escaping @Sendable (LLMSettings) throws -> LLMClient
     ) {
         self.settings = settings
         self.library = library
@@ -33,6 +34,7 @@ public actor ToolService {
         self.reminders = reminders
         self.quiet = quiet
         self.desk = desk
+        self.vault = vault
         self.makeLLM = makeLLM
     }
 
@@ -52,7 +54,8 @@ public actor ToolService {
         }
         guard let context else { return .failure("只有 BubbleShell 运行的脚本才能用这个命令。") }
         do {
-            return try await perform(request.action, in: context)
+            // 发出去的、问出去的都会留在对话和历史里，不能带着密钥。
+            return try await perform(request.action.masked(by: vault.mask), in: context)
         } catch {
             return .failure(error.localizedDescription)
         }

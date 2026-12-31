@@ -54,60 +54,24 @@ public struct ScriptParameter: Equatable, Sendable, Identifiable {
         }
     }
 
-    /// 选项最多列多少个。
-    static let maximumOptions = 50
-
     /// 读 @param 后面的内容，例如：folder choice "备份哪个文件夹？" 文稿 照片 桌面 default=文稿
     static func parse(_ line: String) throws -> ScriptParameter {
-        guard var words = ShellText.splitArguments(line) else { throw ReasonError("引号没有配对") }
-        guard let name = words.first, !name.isEmpty else { throw ReasonError("没写参数名") }
-        words.removeFirst()
-
-        var parameter = ScriptParameter(name: name)
-        var isChoice = false
-        // 第二个词带中文或空格时，是省了类型直接写的问题。
-        if let type = words.first?.lowercased(), !isQuestion(type) {
-            switch type {
-            case "text": parameter.kind = .text
-            case "number": parameter.kind = .number
-            case "choice": isChoice = true
-            case "yesno": parameter.kind = .yesNo
-            default: throw ReasonError("不认识的类型“\(type)”，可以用 text、number、choice、yesno")
-            }
-            words.removeFirst()
+        let declaration = try Declaration(line)
+        var parameter = ScriptParameter(name: declaration.name, question: declaration.question, isOptional: declaration.isOptional)
+        switch declaration.type {
+        case nil, "text": parameter.kind = .text
+        case "number": parameter.kind = .number
+        case "choice": parameter.kind = .choice(try declaration.options())
+        case "yesno": parameter.kind = .yesNo
+        case "duration", "folder", "secret": throw ReasonError("“\(declaration.type ?? "")”只能用在 @setting 上")
+        case let type?: throw ReasonError("不认识的类型“\(type)”，可以用 text、number、choice、yesno")
         }
-
-        var plain: [String] = []
-        var defaultAnswer: String?
-        for word in words {
-            if word == "optional" {
-                parameter.isOptional = true
-            } else if word.hasPrefix("default=") {
-                defaultAnswer = String(word.dropFirst("default=".count))
-            } else {
-                plain.append(word)
-            }
-        }
-        // 只有 choice 后面跟着选项，其他类型的问题里有空格也没关系。
-        let question = isChoice ? plain.first ?? "" : plain.joined(separator: " ")
-        if !question.isEmpty { parameter.question = question }
-        if isChoice {
-            let options = Array(plain.dropFirst().prefix(maximumOptions))
-            guard options.count > 1 else { throw ReasonError("choice 要在问题后面写至少两个选项") }
-            parameter.kind = .choice(options)
-        }
-        if let defaultAnswer {
-            do { parameter.defaultValue = try parameter.value(from: defaultAnswer) } catch {
+        if let answer = declaration.defaultAnswer {
+            do { parameter.defaultValue = try parameter.value(from: answer) } catch {
                 throw ReasonError("默认值不对，\(error.localizedDescription)")
             }
         }
         return parameter
-    }
-}
-
-private extension ScriptParameter {
-    static func isQuestion(_ word: String) -> Bool {
-        word.hasPrefix("default=") || word == "optional" || word.contains { !$0.isASCII || $0.isWhitespace }
     }
 }
 

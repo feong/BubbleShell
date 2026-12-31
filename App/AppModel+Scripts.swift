@@ -7,12 +7,14 @@ enum ScriptSheet: Identifiable {
     case new(NewScriptKind)
     case rename(ScriptInfo)
     case schedule(script: String, ScriptSchedule?)
+    case fill(MissingSettings)
 
     var id: String {
         switch self {
         case .new(let kind): return "new-\(kind.rawValue)"
         case .rename(let script): return "rename-\(script.fileName)"
         case .schedule(let script, let schedule): return "schedule-\(script)-\(schedule?.id.uuidString ?? "")"
+        case .fill(let missing): return "fill-\(missing.id)"
         }
     }
 }
@@ -46,9 +48,18 @@ extension AppModel {
     func renameScript(_ script: ScriptInfo, to name: String) async -> String? {
         guard await EditorWindows.shared.close(script.fileName) else { return "还在编辑，没有改名。" }
         do {
+            let old = script.fileName
             let renamed = try core.library.rename(script, to: name)
-            guard renamed != script.fileName else { return nil }
-            settings.rename(script.fileName, to: renamed)
+            guard renamed != old else { return nil }
+            if !settings[script: old].secrets.isEmpty {
+                do { try await core.vault.perform { try $0.rename(old, to: renamed) } } catch {
+                    alertMessage = "名字改好了，但密钥没能跟过来：\(error.localizedDescription)"
+                    settings[script: old].secrets = []
+                }
+            }
+            settings.rename(old, to: renamed)
+            // 文件和密钥已经换了名字，设置要马上写盘，不能等：这时候 app 没了，填过的就对不上了。
+            save()
             Task {
                 await history.rename(script.fileName, to: renamed)
                 await core.quiet.rename(script.fileName, to: renamed)
@@ -80,7 +91,14 @@ extension AppModel {
             alertMessage = "没能移到废纸篓：\(error.localizedDescription)"
             return
         }
-        settings.forget(script.fileName)
+        let name = script.fileName
+        if !settings[script: name].secrets.isEmpty {
+            do { try await core.vault.perform { try $0.forget(name) } } catch {
+                alertMessage = "“\(name)”删掉了，但它的密钥还留在钥匙串里：\(error.localizedDescription)"
+            }
+        }
+        settings.forget(name)
+        save()
         Task { await core.quiet.forget(script.fileName) }
         dropResult(of: script.fileName)
         refreshScripts()

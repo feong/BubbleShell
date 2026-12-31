@@ -128,7 +128,15 @@ private struct MenuBarContent: View {
         // 只列出不用填参数的，点了就能跑。
         Menu("运行脚本") {
             ForEach(model.scripts.filter { script in script.parameters.allSatisfy { $0.fallback != nil } }) { script in
-                Button(script.name) { model.run(script.fileName, arguments: []) }
+                Button(script.name) {
+                    model.run(script.fileName, arguments: [])
+                    // 设置没填全，要在主窗口上填。
+                    if model.scriptSheet != nil {
+                        model.showScript(script.fileName)
+                        openWindow(id: MainWindow.id)
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
+                }
             }
         }
         .disabled(model.scripts.isEmpty)

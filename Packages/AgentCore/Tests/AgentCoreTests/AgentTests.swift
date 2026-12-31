@@ -244,7 +244,7 @@ final class AgentTests: XCTestCase {
         _ = try await client.initialize()
         let trial = Task { try await self.call("try_script", ["name": "旧的.sh"]) }
         let question = try await harness.nextQuestion()
-        XCTAssertEqual(question.kind, .confirmTrial)
+        XCTAssertEqual(question.kind, .confirmTrial(secrets: []))
         // 只在 Mac 上问，不发到 iPhone。
         XCTAssertNil(question.handle)
         _ = await harness.core.questions.decline(question.id)
@@ -376,6 +376,55 @@ final class AgentTests: XCTestCase {
         let cards = try all(#"^(\{"type".+\})$"#).filter { !$0.contains("…") }
         XCTAssertGreaterThan(cards.count, 10)
         for text in cards { XCTAssertEqual(try CardParser.parse(text).problems, [], text) }
+    }
+
+    // MARK: 设置项
+
+    func testSettings() async throws {
+        _ = try await client.initialize()
+        try harness.core.vault.set("sk-真的密钥-123", "TOKEN", of: "传.sh")
+        let content = "#!/bin/bash\n# 传上去\n# @setting KEEP number 保留几份？\n# @setting TOKEN secret 网盘的密钥\necho \"留 $KEEP 份，密钥是[$TOKEN]\"\n"
+
+        // 没填的先说清楚，再给一个试用的值。
+        let missing = try await call("try_script", ["name": "传.sh", "content": content])
+        XCTAssertTrue(missing.isError)
+        XCTAssertTrue(missing.text.contains("保留几份？（KEEP）") && missing.text.contains("settings"), missing.text)
+        let trial = try await call("try_script", ["name": "传.sh", "content": content, "settings": ["KEEP": 3]])
+        XCTAssertTrue(trial.text.contains("留 3 份，密钥是[]"), trial.text)
+        XCTAssertTrue(trial.text.contains("TOKEN"), trial.text)
+        let wrong = try await call("try_script", ["name": "传.sh", "content": content, "settings": ["KEEP": "很多"]])
+        XCTAssertTrue(wrong.isError && wrong.text.contains("很多"), wrong.text)
+
+        // 保存以后告诉它哪些要请用户填。
+        let created = try await call("create_script", ["name": "传.sh", "content": content])
+        XCTAssertTrue(created.text.contains("还有 2 项设置没填：保留几份？（KEEP）、网盘的密钥（TOKEN）"), created.text)
+
+        var settings = Harness.settings
+        settings.agent.isEnabled = true
+        settings[script: "传.sh"].values = ["KEEP": "5"]
+        settings[script: "传.sh"].secrets = ["TOKEN"]
+        await harness.core.update(settings)
+        // 填没填能看到，填了什么看不到。
+        let list = try await call("list_scripts")
+        XCTAssertTrue(list.text.contains("KEEP（数字，用户填了）") && list.text.contains("TOKEN（密钥，用户填了）"), list.text)
+        let read = try await call("read_script", ["name": "传.sh"])
+        XCTAssertTrue(read.text.contains("TOKEN（密钥，用户填了）") && !read.text.contains("真的密钥"), read.text)
+
+        // 真的密钥要在 Mac 上同意了才给，输出里也看不到。
+        let refused = Task { try await self.call("try_script", ["name": "传.sh", "use_secrets": true]) }
+        var question = try await harness.nextQuestion()
+        XCTAssertEqual(question.kind, .confirmTrial(secrets: ["网盘的密钥"]))
+        XCTAssertNil(question.handle)
+        _ = await harness.core.questions.decline(question.id)
+        let no = try await refused.value
+        XCTAssertTrue(no.isError, no.text)
+        let agreed = Task { try await self.call("try_script", ["name": "传.sh", "use_secrets": true]) }
+        question = try await harness.nextQuestion(after: question.id)
+        _ = try await harness.core.questions.answer(question.id, ScriptParameter.yes)
+        let yes = try await agreed.value
+        XCTAssertTrue(yes.text.contains("留 5 份，密钥是[••••••]"), yes.text)
+        let without = try await call("try_script", ["name": "传.sh"])
+        XCTAssertTrue(without.text.contains("留 5 份，密钥是[]"), without.text)
     }
 
     // MARK: 小工具

@@ -27,10 +27,14 @@ public struct ScriptSettings: Codable, Equatable, Sendable {
     public var report = Report.failures
     /// 最长运行多少秒，0 表示不限，nil 表示按"通用"里的设置。
     public var timeoutSeconds: Int?
+    /// 在界面上填的设置项，按名字存。用默认值的不存。
+    public var values: [String: String] = [:]
+    /// 填过的密钥，这里只有名字，内容在钥匙串里。
+    public var secrets: Set<String> = []
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case isEnabled, schedules, message, asksFirst, report, timeoutSeconds }
+    enum CodingKeys: String, CodingKey { case isEnabled, schedules, message, asksFirst, report, timeoutSeconds, values, secrets }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -40,6 +44,8 @@ public struct ScriptSettings: Codable, Equatable, Sendable {
         asksFirst = try c.value(.asksFirst, or: asksFirst)
         report = try c.value(.report, or: report)
         timeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .timeoutSeconds)
+        values = try c.value(.values, or: values)
+        secrets = try c.value(.secrets, or: secrets)
     }
 }
 
@@ -49,12 +55,15 @@ public struct ScriptSchedule: Codable, Identifiable, Equatable, Sendable {
     public var spec: ScheduleSpec
     public var arguments: [String]
     public var isPaused: Bool
+    /// 间隔跟着哪个设置项。跟着的时候，spec 是它现在的值。
+    public var follows: String?
 
-    public init(id: UUID = UUID(), spec: ScheduleSpec, arguments: [String] = [], isPaused: Bool = false) {
+    public init(id: UUID = UUID(), spec: ScheduleSpec, arguments: [String] = [], isPaused: Bool = false, follows: String? = nil) {
         self.id = id
         self.spec = spec
         self.arguments = arguments
         self.isPaused = isPaused
+        self.follows = follows
     }
 }
 

@@ -53,6 +53,7 @@ public actor ScriptDesk {
         return "共 \(scripts.count) 个脚本：\n" + scripts.map { script in
             var parts = [script.summary.isEmpty ? "没有说明" : script.summary]
             if !script.parameters.isEmpty { parts.append("参数：" + script.parameters.map(Self.describe).joined(separator: "、")) }
+            if !script.settings.isEmpty { parts.append("设置项：" + settings.resolve(script).map(Self.describe).joined(separator: "、")) }
             if let uses = uses(of: script.fileName) { parts.append(uses) }
             return "- \(script.fileName)：" + parts.joined(separator: "；")
         }.joined(separator: "\n")
@@ -68,6 +69,28 @@ public actor ScriptDesk {
         }
         let fallback = parameter.defaultValue.map { "，默认 \($0)" } ?? (parameter.isOptional ? "，可以不填" : "")
         return "\(parameter.name)（\(kind)\(fallback)）"
+    }
+
+    /// 只说填没填，不说填的是什么。
+    private static func describe(_ item: ResolvedSetting) -> String {
+        let kind: String
+        switch item.setting.kind {
+        case .text: kind = "文字"
+        case .number: kind = "数字"
+        case .choice(let options): kind = "选一个：" + options.joined(separator: "/")
+        case .yesNo: kind = "开关"
+        case .duration: kind = "时长"
+        case .folder: kind = "文件夹"
+        case .secret: kind = "密钥"
+        }
+        let state: String
+        switch item.source {
+        case .own: state = "用户填了"
+        case .shared: state = "用的是共用变量"
+        case .standard: state = item.value.map { $0.isEmpty ? "没填，可以不填" : "用的是默认值 \($0)" } ?? "没填"
+        case .missing: state = "还没填"
+        }
+        return "\(item.setting.name)（\(kind)，\(state)）"
     }
 
     /// 现在会怎么自动运行。只说有没有，不说是谁。
@@ -88,7 +111,7 @@ public actor ScriptDesk {
         文件名：\(script.fileName)
         版本：\(document.version)
         \(uses(of: script.fileName) ?? "没有设自动运行")
-        \(script.problems.map { "写错的地方：\($0)\n" }.joined())下面是完整内容：
+        \(script.settings.isEmpty ? "" : "设置项：" + settings.resolve(script).map(Self.describe).joined(separator: "、") + "\n")        \(script.problems.map { "写错的地方：\($0)\n" }.joined())下面是完整内容：
         \(document.savedText)
         """
     }
@@ -118,7 +141,12 @@ public actor ScriptDesk {
         var lines = ["\n版本：\(try ScriptDocument(opening: script.url).version)"]
         lines += script.problems.map { "写错的地方：\($0)" }
         if script.summary.isEmpty { lines.append("开头没有说明，列表里会是空的。") }
-        if let uses = uses(of: name) { lines.append("\(uses)。改动已经生效。") }
+        let missing = settings.missingSettings(of: script)
+        if !missing.isEmpty {
+            let names = missing.map { $0.question == $0.name ? $0.name : "\($0.question)（\($0.name)）" }.joined(separator: "、")
+            lines.append("还有 \(missing.count) 项设置没填：\(names)。请用户在 BubbleShell 里这个脚本的页面上填，填好以前不会自动运行。")
+        }
+        if let uses = uses(of: name) { lines.append("\(uses)。\(missing.isEmpty ? "改动已经生效。" : "")") }
         return lines.joined(separator: "\n")
     }
 
@@ -133,7 +161,8 @@ public actor ScriptDesk {
         let rehearsal = Rehearsal(answers: trial.answers)
         let report = await runs.run(.init(
             script: trial.script, arguments: trial.arguments, origin: .agent, input: trial.input.map { Data($0.utf8) }, draft: draft,
-            timeoutSeconds: trial.timeoutSeconds, rehearsal: rehearsal
+            timeoutSeconds: trial.timeoutSeconds, rehearsal: rehearsal, trialSettings: trial.settings ?? [:],
+            wantsSecrets: trial.usesSecrets ?? false
         ))
         guard let code = report.exitCode else { throw ReasonError("没有运行：\(report.text)") }
         var parts: [String] = []

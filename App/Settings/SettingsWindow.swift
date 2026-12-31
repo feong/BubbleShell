@@ -1,7 +1,7 @@
 import AgentCore
 import SwiftUI
 
-enum SettingsTab: String, Hashable { case general, access, messaging, llm, agent, api }
+enum SettingsTab: String, Hashable { case general, access, messaging, variables, llm, agent, api }
 
 /// 设置窗口，用系统标准的样子：上面一排图标，下面是内容。
 struct SettingsWindow: View {
@@ -12,6 +12,7 @@ struct SettingsWindow: View {
             GeneralTab().tabItem { Label("通用", systemImage: "gearshape") }.tag(SettingsTab.general)
             AccessTab().tabItem { Label("权限", systemImage: "lock.shield") }.tag(SettingsTab.access)
             MessagingTab().tabItem { Label("iMessage", systemImage: "message") }.tag(SettingsTab.messaging)
+            VariablesTab().tabItem { Label("共用变量", systemImage: "curlybraces") }.tag(SettingsTab.variables)
             LLMTab().tabItem { Label("大模型", systemImage: "sparkles") }.tag(SettingsTab.llm)
             AgentTab().tabItem { Label("MCP", systemImage: "wand.and.stars") }.tag(SettingsTab.agent)
             APITab().tabItem { Label("接口", systemImage: "network") }.tag(SettingsTab.api)

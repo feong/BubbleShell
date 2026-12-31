@@ -11,10 +11,11 @@ public final class BubbleCore: Sendable {
         /// 历史存在哪里，nil 表示只放在内存里。
         public var historyFile: URL?
         public var confirmationTimeout: TimeInterval
+        public var secrets: SecretStoring
 
         public init(
             paths: AppPaths, runner: ProcessRunning, source: MessageSource, sender: MessageSending,
-            historyFile: URL?, confirmationTimeout: TimeInterval = 12,
+            historyFile: URL?, confirmationTimeout: TimeInterval = 12, secrets: SecretStoring = InMemorySecretStore(),
             makeLLM: @escaping @Sendable (LLMSettings) throws -> LLMClient
         ) {
             self.paths = paths
@@ -23,6 +24,7 @@ public final class BubbleCore: Sendable {
             self.sender = sender
             self.historyFile = historyFile
             self.confirmationTimeout = confirmationTimeout
+            self.secrets = secrets
             self.makeLLM = makeLLM
         }
     }
@@ -40,6 +42,7 @@ public final class BubbleCore: Sendable {
     public let messages: MessageCenter
     public let tools: ToolService
     public let desk: ScriptDesk
+    public let vault: ScriptVault
     private let source: GatedMessageSource
     private let state: State
 
@@ -48,6 +51,8 @@ public final class BubbleCore: Sendable {
         var settings: AppSettings
         var loops: [Task<Void, Never>] = []
         var server: ToolSocketServer?
+        /// 因为设置没填而没有运行、已经告诉过你的脚本。
+        private var toldMissing: Set<String> = []
 
         init(settings: AppSettings) { self.settings = settings }
 
@@ -58,6 +63,15 @@ public final class BubbleCore: Sendable {
         }
 
         func set(_ server: ToolSocketServer?) { self.server = server }
+
+        /// 定时每次都会碰到没填的，只在第一次说。填好运行过一次以后重新算。
+        func shouldTell(_ report: RunCenter.Report) -> Bool {
+            guard report.isMissingSettings else {
+                toldMissing.remove(report.script)
+                return true
+            }
+            return toldMissing.insert(report.script).inserted
+        }
 
         func stop() {
             for loop in loops { loop.cancel() }
@@ -74,13 +88,14 @@ public final class BubbleCore: Sendable {
         questions = QuestionCenter(file: paths.questionsFile)
         source = GatedMessageSource(dependencies.source, isOpen: settings.messaging.isReceiving)
         quiet = QuietMode(file: paths.quietFile)
+        vault = ScriptVault(store: dependencies.secrets)
         messenger = Messenger(
             gateway: MessageGateway(sender: dependencies.sender, source: source, confirmationTimeout: dependencies.confirmationTimeout),
             settings: settings, quiet: quiet, history: history
         )
         let runs = RunCenter(
             settings: settings, library: library, runner: dependencies.runner, history: history, questions: questions,
-            messenger: messenger, quiet: quiet, environment: ShellEnvironment(runner: dependencies.runner), paths: paths
+            messenger: messenger, quiet: quiet, vault: vault, environment: ShellEnvironment(runner: dependencies.runner), paths: paths
         )
         self.runs = runs
         panel = PanelCenter(run: { await runs.runForPanel($0) }, changed: { await runs.recordPanelChange(of: $0, $1) })
@@ -93,7 +108,7 @@ public final class BubbleCore: Sendable {
         desk = ScriptDesk(settings: settings, library: library, runs: runs, history: history)
         tools = ToolService(
             settings: settings, library: library, runs: runs, messages: messages, messenger: messenger, reminders: reminders,
-            quiet: quiet, desk: desk, makeLLM: dependencies.makeLLM
+            quiet: quiet, desk: desk, vault: vault, makeLLM: dependencies.makeLLM
         )
         state = State(settings: settings)
     }
@@ -171,6 +186,7 @@ public final class BubbleCore: Sendable {
             return
         }
         let report = await runs.run(.init(script: due.script, arguments: due.schedule.arguments, origin: .schedule))
+        guard await state.shouldTell(report) else { return }
         guard options.report == .always || (options.report == .failures && report.outcome != .success), !report.isKnownOnPhone else { return }
         let text = report.messageText.isEmpty ? "完成，没有输出。" : report.messageText
         await tellOwner("“\(due.script)”\n\(text)", settings, about: report.script, isFailure: report.outcome != .success, in: report.run)

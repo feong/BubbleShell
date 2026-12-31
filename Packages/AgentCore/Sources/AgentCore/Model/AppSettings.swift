@@ -12,10 +12,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// 按脚本文件名存，没有的就是默认设置。
     public var scripts: [String: ScriptSettings] = [:]
     public var panel: [PanelItem] = []
+    /// 几个脚本共用的变量。
+    public var variables: [SharedVariable] = []
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case general, messaging, contacts, llm, api, agent, scripts, panel }
+    enum CodingKeys: String, CodingKey { case general, messaging, contacts, llm, api, agent, scripts, panel, variables }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -27,6 +29,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         agent = try c.value(.agent, or: agent)
         scripts = try c.value(.scripts, or: scripts)
         panel = try c.value(.panel, or: panel)
+        variables = try c.value(.variables, or: variables)
     }
 
     // MARK: 联系人

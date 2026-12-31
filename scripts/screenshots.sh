@@ -52,7 +52,7 @@ cat > "$WORK/settings.json" <<JSON
     $(command 命令.sh false command '"命令", "sh"' ''),
     "磁盘提醒.sh": {
       "schedules": [
-        { "id": "00000000-0000-0000-0000-000000000011", "spec": { "cron": { "_0": "0 9 * * *" } }, "arguments": ["50"], "isPaused": false }
+        { "id": "00000000-0000-0000-0000-000000000011", "spec": { "cron": { "_0": "0 9 * * *" } }, "arguments": [], "isPaused": false }
       ],
       "message": { "kind": "command", "words": ["磁盘"], "allowed": ["$ME"] }
     }
@@ -73,16 +73,15 @@ shot 1-panel-light
 expect - "组件一览" "面板上没有卡片"
 ui -e 'set size of window 1 to {1200, 760}'; sleep 1; shot 1-panel-wide
 ui -e 'set size of window 1 to {1060, 700}'
-dark() { osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"; }
-dark true; sleep 2; shot 2-panel-dark; dark false; sleep 1
+dark true; shot 2-panel-dark; dark false
 
 # 编几条前几天的历史，再从命令行真的运行一次。
 sqlite3 -cmd ".timeout 5000" "$WORK/history.sqlite" <<SQL
 INSERT INTO runs (date, script, origin, person, arguments, output, outcome, duration) VALUES
-  (strftime('%s','now') - 180000, '磁盘提醒.sh', 'schedule', NULL, '50', '磁盘还有 142 GB', 'success', 0.3),
-  (strftime('%s','now') - 93600, '磁盘提醒.sh', 'schedule', NULL, '50', '失败，退出码 1。' || char(10) || 'df: /System/Volumes/Data: Resource busy', 'failed', 4.2),
-  (strftime('%s','now') - 7200, '磁盘提醒.sh', 'message', '我的 iPhone', '200', '磁盘还有 142 GB', 'success', 0.4);
-INSERT INTO messages (run, date, direction, contact, person, text) SELECT id, date, 'received', '$ME', '我的 iPhone', '磁盘 200' FROM runs WHERE origin = 'message';
+  (strftime('%s','now') - 180000, '磁盘提醒.sh', 'schedule', NULL, '', '磁盘还有 142 GB', 'success', 0.3),
+  (strftime('%s','now') - 93600, '磁盘提醒.sh', 'schedule', NULL, '', '失败，退出码 1。' || char(10) || 'df: /System/Volumes/Data: Resource busy', 'failed', 4.2),
+  (strftime('%s','now') - 7200, '磁盘提醒.sh', 'message', '我的 iPhone', '', '磁盘还有 142 GB', 'success', 0.4);
+INSERT INTO messages (run, date, direction, contact, person, text) SELECT id, date, 'received', '$ME', '我的 iPhone', '磁盘' FROM runs WHERE origin = 'message';
 INSERT INTO messages (run, date, direction, contact, person, text) SELECT id, date, 'sent', '$ME', '我的 iPhone', '磁盘只剩 142 GB，低于 200 GB。' FROM runs WHERE origin = 'message';
 INSERT INTO runs (id, date, script, origin, person, arguments, output, outcome, duration) VALUES
   (9001, strftime('%s','now') - 5000, '备份文件夹.sh', 'schedule', NULL, '文稿', '正在找移动硬盘…' || char(10) || '没有 /Volumes/Backup，重试 3 次' || char(10) || '备份没有开始', 'failed', 4),
@@ -98,7 +97,7 @@ INSERT INTO messages (run, date, direction, contact, person, text, via, problem)
   (9002, strftime('%s','now') - 2986, 'sent', '$ME', '我的 iPhone', '已备份到 ~/Desktop/文稿.zip', NULL, NULL);
 INSERT INTO events (date, kind, person, text) VALUES (strftime('%s','now') - 600, 'blocked', '+15555550199', '不在白名单里');
 SQL
-"$TOOL" run 磁盘提醒 10
+"$TOOL" run 磁盘提醒
 
 # 脚本页
 keys 3; sleep 2
@@ -156,8 +155,9 @@ press - quiet.end
 grep -q '"all"' "$WORK/quiet.json" && fail "点了恢复，还在免打扰"
 "$TOOL" run 免打扰 2小时
 "$TOOL" run 免打扰 "CPU 18:30"
-"$TOOL" run 磁盘提醒 500
 pick 脚本 磁盘提醒.sh
+fill 脚本 setting.MIN_FREE 5000
+"$TOOL" run 磁盘提醒
 sleep 1; shot 9-quiet
 [ "$(sqlite3 "$WORK/history.sqlite" "SELECT COUNT(*) FROM messages WHERE direction = 'muted'")" = 1 ] || fail "没发的没有记进历史"
 "$AX" scroll "$PID" - 1; sleep 1
@@ -182,7 +182,7 @@ ask(1, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clie
 found = call(2, "read_script", name="磁盘提醒.sh")
 version = found.split("版本：")[1].split("\n")[0]
 content = found.split("下面是完整内容：\n")[1].replace("磁盘快满时发消息告诉我", "磁盘空间不够时提醒我")
-call(3, "try_script", name="磁盘提醒.sh", content=content, arguments=["999999"])
+call(3, "try_script", name="磁盘提醒.sh", content=content, settings={"MIN_FREE": "999999"})
 call(4, "update_script", name="磁盘提醒.sh", content=content, version=version)
 server.stdin.close()
 server.wait(5)
@@ -215,7 +215,7 @@ press - "备份文件夹.sh"
 expect - "重试 3 次" "点开运行，没有看到输出"
 "$AX" scroll "$PID" - 0; sleep 1
 shot 10-chat-open
-dark true; sleep 2; shot 10-chat-dark; dark false; sleep 1
+dark true; shot 10-chat-dark; dark false
 pick - "家人"
 expect - "已开机 3 天" "换一个人，对话没有跟着换"
 shot 10-chat-family

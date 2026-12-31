@@ -18,8 +18,10 @@ struct ScriptsPage: View {
     private var selected: ScriptInfo? { model.scripts.first { $0.fileName == model.selectedScript } }
 
     var body: some View {
-        HSplitView {
-            list.frame(minWidth: 210, idealWidth: 250, maxWidth: 340, maxHeight: .infinity)
+        // 不用 HSplitView：换一个脚本它就重新分一次宽度，列表会忽宽忽窄，窗口小的时候两边还会被切掉。
+        HStack(spacing: 0) {
+            list.frame(width: 240).frame(maxHeight: .infinity)
+            Divider().ignoresSafeArea(edges: .top)
             Group {
                 if let selected {
                     ScriptDetail(script: selected).id(selected.id)
@@ -89,10 +91,12 @@ private struct ScriptRow: View {
     @EnvironmentObject private var model: AppModel
 
     private var settings: ScriptSettings { model.settings[script: script.fileName] }
+    private var missing: Int { model.settings.missingSettings(of: script).count }
 
     /// 什么时候运行：定时、消息、面板，都没有就是手动。
     private var subtitle: String {
         guard settings.isEnabled else { return "已停用" }
+        if missing > 0 { return "还有 \(missing) 项设置没填" }
         var parts = settings.schedules.filter { !$0.isPaused }.prefix(1).map(\.spec.summary)
         if let message = settings.message { parts.append(message.summary) }
         if let card = model.panelCards.first(where: { $0.id == script.fileName }) {
@@ -116,7 +120,9 @@ private struct ScriptRow: View {
             }
             .opacity(settings.isEnabled ? 1 : 0.6)
             Spacer(minLength: 4)
-            if let outcome = model.latestRuns[script.fileName]?.outcome { OutcomeIcon(outcome: outcome) }
+            if missing > 0, settings.isEnabled {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).help("还有设置没填")
+            } else if let outcome = model.latestRuns[script.fileName]?.outcome { OutcomeIcon(outcome: outcome) }
         }
         .padding(.vertical, 3)
         .contextMenu {

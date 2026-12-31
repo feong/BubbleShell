@@ -18,6 +18,7 @@ struct EditorView: View {
             status
         }
         .frame(minWidth: 680, minHeight: 380)
+        .sheet(item: $editor.missing) { MissingSettingsSheet(missing: $0).environmentObject(AppModel.shared) }
     }
 
     private var bar: some View {

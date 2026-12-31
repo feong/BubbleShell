@@ -128,10 +128,16 @@ final class LibraryTests: XCTestCase {
 
     func testOthers() async throws {
         for item in LibraryScript.all(in: .others) { try add(item) }
-        let low = await harness.core.runs.run(.init(script: "磁盘提醒", arguments: ["999999"], origin: .schedule))
+        var settings = Harness.settings
+        settings[script: "磁盘提醒.sh"].values = ["MIN_FREE": "999999"]
+        await harness.core.update(settings)
+        let low = await harness.core.runs.run(.init(script: "磁盘提醒", origin: .schedule))
         XCTAssertEqual(low.outcome, .success, low.text)
+        let water = await harness.core.runs.run(.init(script: "喝水提醒", origin: .schedule))
+        XCTAssertEqual(water.outcome, .success, water.text)
         let texts = await harness.sender.texts
         XCTAssertTrue(texts.first?.contains("低于 999999 GB") ?? false)
+        XCTAssertEqual(texts.last, "该喝水了")
 
         let folder = harness.paths.root.appendingPathComponent("文 稿")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -146,5 +152,37 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(report.outcome, .success, report.text)
         let files = try FileManager.default.contentsOfDirectory(atPath: target.path)
         XCTAssertEqual(files.count, 1)
+
+        // 要填了放到哪里才能运行；只删自己打包出来的、最旧的。
+        let unset = await harness.core.runs.run(.init(script: "定期备份", origin: .schedule))
+        XCTAssertTrue(unset.isMissingSettings && unset.text.contains("放到哪里？（TARGET）"), unset.text)
+        let kept = harness.paths.root.appendingPathComponent("留 几份")
+        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        let old = ["文 稿-20260101-080000.zip", "文 稿-20260102-080000.zip", "文 稿-最终版.zip", "别的-20260101-080000.zip"]
+        for name in old { try Data().write(to: kept.appendingPathComponent(name)) }
+        settings[script: "定期备份.sh"].values = ["SOURCE": folder.path, "TARGET": kept.path, "KEEP": "2"]
+        await harness.core.update(settings)
+        let regular = await harness.core.runs.run(.init(script: "定期备份", origin: .schedule))
+        XCTAssertEqual(regular.outcome, .success, regular.text)
+        XCTAssertTrue(regular.text.contains("删掉旧的 文 稿-20260101-080000.zip"), regular.text)
+        let left = Set(try FileManager.default.contentsOfDirectory(atPath: kept.path))
+        XCTAssertEqual(left.count, 4)
+        XCTAssertTrue(left.isSuperset(of: old.dropFirst()), "\(left)")
+        settings[script: "定期备份.sh"].values["TARGET"] = folder.appendingPathComponent("里面").path
+        await harness.core.update(settings)
+        let inside = await harness.core.runs.run(.init(script: "定期备份", origin: .schedule))
+        XCTAssertEqual(inside.outcome, .failed, inside.text)
+    }
+
+    func testSchedulesThatComeWithScripts() throws {
+        let item = try XCTUnwrap(LibraryScript.named("喝水提醒.sh"))
+        try add(item)
+        var settings = Harness.settings
+        settings[script: item.fileName] = item.settings(owner: Harness.owner)
+        settings[script: item.fileName].values["EVERY"] = "90m"
+        settings.followSettings(of: harness.core.library.list())
+        let schedule = try XCTUnwrap(settings[script: item.fileName].schedules.first)
+        XCTAssertTrue(schedule.isPaused)
+        XCTAssertEqual(schedule.spec, .every(seconds: 5400))
     }
 }

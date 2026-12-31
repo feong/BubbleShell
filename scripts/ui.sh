@@ -100,4 +100,21 @@ pick() {
   sleep 1
 }
 
+# 点一个输入框或下拉菜单。
+click() {
+  local result
+  result="$("$AX" click "$PID" "$1" "$2")" || { dump "$1" || true; fail "$result"; }
+  sleep 0.5
+}
+
+# 把输入框里的换成新的。汉字没法用按键打，所以粘贴。参数：窗口 标识 内容
+fill() {
+  click "$1" "$2"
+  printf '%s' "$3" | LC_ALL=en_US.UTF-8 pbcopy
+  keys a "command down" 0.3; keys v "command down" 1
+}
+
+# 换成深色或浅色。
+dark() { osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"; sleep 2; }
+
 shot() { screencapture -x "$OUT/$1.png"; }

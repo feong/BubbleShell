@@ -29,6 +29,15 @@ struct AgentTool {
             Input(name: name, schema: ["type": "array", "items": ["type": "string"], "description": description], isRequired: false)
         }
 
+        /// 名字和值一对一对的。
+        static func pairs(_ name: String, _ description: String) -> Input {
+            Input(name: name, schema: ["type": "object", "additionalProperties": ["type": "string"], "description": description], isRequired: false)
+        }
+
+        static func flag(_ name: String, _ description: String) -> Input {
+            Input(name: name, schema: ["type": "boolean", "description": description], isRequired: false)
+        }
+
         static func number(_ name: String, _ range: ClosedRange<Int>, _ description: String) -> Input {
             Input(name: name, schema: [
                 "type": "integer", "minimum": range.lowerBound, "maximum": range.upperBound, "description": description
@@ -61,11 +70,11 @@ struct AgentTool {
     static let all: [AgentTool] = [
         AgentTool(
             kind: .list, name: "list_scripts", title: "列出脚本",
-            description: "列出 BubbleShell 里的脚本：文件名、说明、参数，以及现在会怎么自动运行（定时、收到消息、面板）。", isReadOnly: true
+            description: "列出 BubbleShell 里的脚本：文件名、说明、参数、设置项填了没有，以及现在会怎么自动运行（定时、收到消息、面板）。", isReadOnly: true
         ),
         AgentTool(
             kind: .guide, name: "read_guide", title: "读写脚本的说明",
-            description: "怎么给 BubbleShell 写脚本的完整说明：说明和参数怎么声明、脚本里的 bubble 命令、环境变量、画卡片的 JSON 格式。写或改脚本之前先读一遍。",
+            description: "怎么给 BubbleShell 写脚本的完整说明：说明、参数和设置项怎么声明、脚本里的 bubble 命令、环境变量、画卡片的 JSON 格式。写或改脚本之前先读一遍。",
             isReadOnly: true
         ),
         AgentTool(
@@ -75,7 +84,7 @@ struct AgentTool {
         AgentTool(
             kind: .create, name: "create_script", title: "新建脚本",
             description: """
-            新建一个脚本，已经有同名的会失败。开头第一行注释就是它的说明，@param 声明参数。\
+            新建一个脚本，已经有同名的会失败。开头第一行注释就是它的说明，@param 声明参数，@setting 声明设置项。\
             新建的脚本不会自己运行；定时、收到什么消息时运行、谁能用、放不放在面板上，都要请用户在 BubbleShell 里设，你改不了。
             """,
             inputs: [
@@ -99,7 +108,7 @@ struct AgentTool {
             在这台 Mac 上真的运行一次脚本，返回输出、错误信息和退出码；输出是卡片的话顺便检查格式。\
             脚本里的命令都会真的执行：删文件、改设置、联网、问大模型都是真的，会造成改动的先问过用户。\
             只有 bubble 的发消息、提问、设提醒、开关免打扰不会真的做，结果里会写明本来要做什么。\
-            给了 content 就运行它，不保存，也不影响原来的脚本。
+            设置项用的是用户填的值，密钥默认不给。给了 content 就运行它，不保存，也不影响原来的脚本。
             """,
             inputs: [
                 script,
@@ -107,6 +116,8 @@ struct AgentTool {
                 .texts("arguments", "按顺序传给脚本的参数"),
                 .texts("answers", "脚本用 bubble ask、bubble confirm 提问时，依次用这些回答。不够时脚本会当作没等到回答"),
                 .text("input", "交给脚本标准输入的内容", isRequired: false),
+                .pairs("settings", "只给这一次用的设置项，例如 {\"KEEP\": \"3\"}。用户还没填的，用它给一个试用的值"),
+                .flag("use_secrets", "true 时把用户填的密钥也交给脚本，每次都会在 Mac 上弹窗问用户。不写的话，密钥是空的"),
                 .number("timeout_seconds", 1...maximumTimeout, "最多运行多少秒，不写就用这个脚本在 BubbleShell 里的设置")
             ], isDestructive: true, isOpenWorld: true
         ),
@@ -160,7 +171,8 @@ public struct AgentTools: Sendable {
                     script: try inputs.text("name"), arguments: try inputs.texts("arguments"),
                     content: inputs.has("content") ? try content(inputs) : nil, answers: try inputs.texts("answers"),
                     input: inputs.has("input") ? try inputs.text("input") : nil,
-                    timeoutSeconds: try inputs.number("timeout_seconds", 1...AgentTool.maximumTimeout)
+                    timeoutSeconds: try inputs.number("timeout_seconds", 1...AgentTool.maximumTimeout),
+                    settings: try inputs.pairs("settings"), usesSecrets: try inputs.flag("use_secrets")
                 ))
             case .runs: request = .runs(of: try inputs.text("name"), limit: try inputs.number("limit", 1...AgentTool.maximumRuns) ?? 5)
             }
@@ -223,6 +235,22 @@ private struct Inputs {
             guard let number = item as? NSNumber, !Self.isBoolean(number) else { throw ReasonError("\(name) 里的每一项都要写成文字。") }
             return number.stringValue
         }
+    }
+
+    func pairs(_ name: String) throws -> [String: String]? {
+        guard let value = values[name] else { return nil }
+        guard let pairs = value as? [String: Any] else { throw ReasonError("\(name) 要写成一个对象，例如 {\"KEEP\": \"3\"}。") }
+        return try pairs.mapValues { item in
+            if let text = item as? String { return text }
+            guard let number = item as? NSNumber else { throw ReasonError("\(name) 里的每一项都要写成文字。") }
+            return Self.isBoolean(number) ? (number.boolValue ? ScriptSetting.yes : ScriptSetting.no) : number.stringValue
+        }
+    }
+
+    func flag(_ name: String) throws -> Bool? {
+        guard let value = values[name] else { return nil }
+        guard let number = value as? NSNumber, Self.isBoolean(number) else { throw ReasonError("\(name) 要写 true 或 false。") }
+        return number.boolValue
     }
 
     func number(_ name: String, _ range: ClosedRange<Int>) throws -> Int? {

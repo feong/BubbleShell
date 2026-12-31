@@ -14,11 +14,19 @@ struct ScriptDetail: View {
     private var name: String { script.fileName }
     private var settings: Binding<ScriptSettings> { $model.settings[script: name] }
     private var options: ScriptSettings { model.settings[script: name] }
+    private var missing: Int { model.settings.missingSettings(of: script).count }
 
     var body: some View {
         Form {
             Section {
                 header
+                if missing > 0 {
+                    Label("还有 \(missing) 项设置没填。填好以前，定时和消息都不会运行它。", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 6))
+                }
                 parameters
                 if let argumentProblem { Text(argumentProblem).foregroundStyle(.red).font(.callout) }
                 ForEach(script.problems, id: \.self) { problem in
@@ -26,6 +34,7 @@ struct ScriptDetail: View {
                 }
                 if let report = model.results[name] { RunResultView(report: report) }
             }
+            ScriptSettingsSection(script: script)
             schedule
             MessageTriggerSection(script: name, settings: settings)
             panel
@@ -63,6 +72,7 @@ struct ScriptDetail: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .accessibilityIdentifier("script.menu")
             Button("编辑") { model.editScript(name) }.accessibilityIdentifier("script.edit")
             if model.isRunning(name) {
                 if model.questions.contains(where: { $0.script == name }) {
@@ -79,10 +89,13 @@ struct ScriptDetail: View {
 
     @ViewBuilder private var parameters: some View {
         if script.parameters.isEmpty {
-            TextField("参数", text: $freeArguments, prompt: Text("可以不填，多个用空格隔开")).onSubmit(start)
+            // 用了设置项又没声明参数的，就是不要参数。
+            if script.settings.isEmpty {
+                TextField("参数", text: $freeArguments, prompt: Text("可以不填，多个用空格隔开")).onSubmit(start)
+            }
         } else {
             ForEach(Array(script.parameters.enumerated()), id: \.element.id) { index, parameter in
-                ParameterField(parameter: parameter, value: value(index)).onSubmit(start)
+                ParameterField(parameter: parameter, value: value(index), isJustForThisRun: !script.settings.isEmpty).onSubmit(start)
             }
         }
     }
@@ -124,6 +137,9 @@ struct ScriptDetail: View {
             Text("定时运行")
         } footer: {
             if !options.schedules.isEmpty {
+                if options.schedules.contains(where: { $0.follows != nil && model.settings.followed($0, in: script) != nil }) {
+                    Text("改了跟着的时长，从改的时候起按新的间隔排下一次。").note()
+                }
                 if !model.settings.general.runsSchedules {
                     Text("所有脚本的定时现在都关着，在设置的“通用”里打开。").foregroundStyle(.orange).note()
                 } else if options.report != .never, model.settings.owner == nil {
@@ -295,22 +311,31 @@ private struct MessageTriggerSection: View {
 struct ParameterField: View {
     let parameter: ScriptParameter
     @Binding var value: String
+    /// 脚本另有设置项时，标明这里填的只管这一次。
+    var isJustForThisRun = false
 
     var body: some View {
         switch parameter.kind {
         case .text, .number:
-            TextField(parameter.question, text: $value, prompt: Text(prompt))
+            TextField(text: $value, prompt: Text(prompt)) { label }
         case .choice(let options):
-            Picker(parameter.question, selection: $value) {
+            Picker(selection: $value) {
                 if parameter.defaultValue == nil { Text(prompt).tag("") }
                 ForEach(options, id: \.self) { Text($0).tag($0) }
-            }
+            } label: { label }
         case .yesNo:
-            Picker(parameter.question, selection: $value) {
+            Picker(selection: $value) {
                 if parameter.defaultValue == nil { Text(prompt).tag("") }
                 Text("是").tag(ScriptParameter.yes)
                 Text("否").tag(ScriptParameter.no)
-            }
+            } label: { label }
+        }
+    }
+
+    private var label: some View {
+        HStack(spacing: 6) {
+            Text(parameter.question)
+            if isJustForThisRun { SmallTag(text: "只管这一次") }
         }
     }
 

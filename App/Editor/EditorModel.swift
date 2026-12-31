@@ -18,6 +18,8 @@ final class EditorModel: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var report: RunCenter.Report?
     @Published private(set) var problem: String?
+    /// 试运行前要先填好的设置。
+    @Published var missing: MissingSettings?
 
     /// 窗口标题上的小点和列表里的小点。
     var editedChanged: (Bool) -> Void = { _ in }
@@ -137,9 +139,16 @@ final class EditorModel: ObservableObject {
             problem = error.localizedDescription
             return
         }
+        // 正在写的声明还没保存，按编辑器里的来看缺什么。
+        let needed = app.settings.missingSettings(of: ScriptLibrary.info(of: document.url, content: draft))
+        guard needed.isEmpty else {
+            missing = MissingSettings(script: name, settings: needed) { [weak self] in self?.tryOut() }
+            return
+        }
         isRunning = true
         report = nil
         Task {
+            await app.settle()
             report = await app.core.runs.run(.init(script: name, arguments: words, origin: .trial, draft: draft))
             isRunning = false
         }

@@ -1,11 +1,10 @@
 #!/usr/bin/osascript -l JavaScript
 // 几个网站能不能打开，要多久
+// @setting SITES text 看哪些网站？用空格隔开 default="github.com www.apple.com www.wikipedia.org"
 // 系统自带的 JavaScript 就能写，输出 JSON 用 JSON.stringify，不用自己拼。
-const sites = [
-  ["GitHub", "https://github.com"],
-  ["苹果", "https://www.apple.com"],
-  ["维基百科", "https://www.wikipedia.org"],
-];
+const setting = (name) => ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey(name));
+const sites = setting("SITES").split(/[\s,，、]+/).filter(Boolean)
+  .map((site) => [site.replace(/^https?:\/\/(www\.)?|^www\./, "").replace(/\/$/, ""), site.includes("://") ? site : `https://${site}`]);
 
 function run() {
   const app = Application.currentApplication();

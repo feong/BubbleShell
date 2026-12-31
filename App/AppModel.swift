@@ -18,7 +18,11 @@ final class AppModel: ObservableObject {
     }
 
     @Published var settings: AppSettings {
-        didSet { if settings != oldValue { settingsChanged(from: oldValue) } }
+        didSet {
+            guard settings != oldValue else { return }
+            followSettings()
+            settingsChanged(from: oldValue)
+        }
     }
 
     // 主窗口
@@ -73,6 +77,8 @@ final class AppModel: ObservableObject {
     private var updateTask: Task<Void, Never>?
     private var historyRefresh: Task<Void, Never>?
     private var serverNeedsRestart = false
+    /// 设置项改了，面板上要重新画的。
+    private var staleCards: Set<String> = []
     private var tokensRequested = false
     private var hasStarted = false
 
@@ -111,7 +117,7 @@ final class AppModel: ObservableObject {
         let core = BubbleCore(settings: settings, dependencies: .init(
             paths: paths, runner: runner,
             source: ChatDatabase(path: overrides.messagesDatabase ?? AppPaths.messagesDatabase.path),
-            sender: sender, historyFile: paths.historyFile,
+            sender: sender, historyFile: paths.historyFile, secrets: secrets,
             makeLLM: { try LLMClientFactory.make(settings: $0, apiKey: secrets.secret(for: .llmAPIKey)) }
         ))
         let router = APIRouter(settings: settings, secrets: secrets, messenger: core.messenger, history: core.history)
@@ -141,6 +147,7 @@ final class AppModel: ObservableObject {
         hasStarted = true
         updateSleepAssertion()
         refreshScripts()
+        readSecretsEarly()
         watchMainWindow()
         if settings.messaging.isReceiving, settings.messaging.opensMessagesAtLaunch { openMessagesInBackground() }
         Task {
@@ -207,7 +214,11 @@ final class AppModel: ObservableObject {
         if (old.api.isEnabled, old.api.port, old.api.allowsLAN) != (new.api.isEnabled, new.api.port, new.api.allowsLAN) {
             serverNeedsRestart = true
         }
-        // 输入文字时每个字都会触发，稍等一下再写盘和重启接口。
+        for item in new.panel {
+            let (before, after) = (old[script: item.script], new[script: item.script])
+            if old.variables != new.variables || before.values != after.values || before.secrets != after.secrets { staleCards.insert(item.script) }
+        }
+        // 输入文字时每个字都会触发，稍等一下再写盘、重启接口和重画卡片。
         saveTask?.cancel()
         saveTask = Task {
             try? await Task.sleep(nanoseconds: 400_000_000)
@@ -217,11 +228,16 @@ final class AppModel: ObservableObject {
                 serverNeedsRestart = false
                 restartServer()
             }
+            for script in staleCards { refreshCard(script) }
+            staleCards = []
         }
         if old.general.preventsSleep != new.general.preventsSleep { updateSleepAssertion() }
         if !old.messaging.isReceiving, new.messaging.isReceiving { receivingTurnedOn() }
         if old.messaging.isReceiving, !new.messaging.isReceiving { receiving = ReceivingStatus() }
     }
+
+    /// 等刚改的设置都交给核心。改完马上就运行的，要用新的设置。
+    func settle() async { await updateTask?.value }
 
     func save() {
         do {
@@ -345,7 +361,16 @@ final class AppModel: ObservableObject {
 
     func refreshScripts() {
         let current = core.library.list()
-        if current != scripts { scripts = current }
+        guard current != scripts else { return }
+        scripts = current
+        followSettings()
+    }
+
+    /// 间隔跟着设置项的定时，设置项或脚本变了就跟着改。
+    private func followSettings() {
+        var new = settings
+        new.followSettings(of: scripts)
+        if new != settings { settings = new }
     }
 
     /// AI 新建或改了脚本。
@@ -356,9 +381,19 @@ final class AppModel: ObservableObject {
 
     func isRunning(_ script: String) -> Bool { active.contains { $0.script == script } }
 
+    /// 设置还没填全的，先弹出来填，填好再接着做。
+    private func fillFirst(_ script: String, then next: @escaping @MainActor () -> Void) -> Bool {
+        refreshScripts()
+        let missing = scripts.first { $0.fileName == script }.map(settings.missingSettings) ?? []
+        if !missing.isEmpty { scriptSheet = .fill(MissingSettings(script: script, settings: missing, next: next)) }
+        return !missing.isEmpty
+    }
+
     func run(_ script: String, arguments: [String]) {
+        guard !fillFirst(script, then: { AppModel.shared.run(script, arguments: arguments) }) else { return }
         results[script] = nil
         Task {
+            await settle()
             let report = await core.runs.run(.init(script: script, arguments: arguments, origin: .manual))
             results[script] = report
         }
@@ -370,7 +405,11 @@ final class AppModel: ObservableObject {
     }
 
     func runNow(_ schedule: ScriptSchedule, of script: String) {
-        Task { await core.runNow(schedule, of: script) }
+        guard !fillFirst(script, then: { AppModel.shared.runNow(schedule, of: script) }) else { return }
+        Task {
+            await settle()
+            await core.runNow(schedule, of: script)
+        }
     }
 
     func dropResult(of script: String) { results[script] = nil }
@@ -404,7 +443,12 @@ final class AppModel: ObservableObject {
 
     func refreshPanel() { Task { await core.panel.refreshAll() } }
 
-    func refreshCard(_ script: String) { Task { await core.panel.refresh(script) } }
+    func refreshCard(_ script: String) {
+        Task {
+            await settle()
+            await core.panel.refresh(script)
+        }
+    }
 
     // MARK: 状态
 

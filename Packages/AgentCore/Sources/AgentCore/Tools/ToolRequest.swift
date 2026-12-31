@@ -19,6 +19,18 @@ public struct ToolRequest: Codable, Equatable, Sendable {
         case checkQuiet
         /// 从 MCP 来的，client 是对方报的名字。
         case agent(AgentRequest, client: String?)
+
+        /// 把要发出去的文字过一遍。
+        func masked(by mask: (String) -> String) -> Action {
+            switch self {
+            case .send(let text, let person): return .send(text: mask(text), to: person)
+            case .ask(let question, let options, let type, let person, let timeout):
+                return .ask(question: mask(question), options: options.map(mask), type: type, to: person, timeout: timeout)
+            case .ai(let prompt, let system, let isChat): return .ai(prompt: mask(prompt), system: system.map(mask), isChat: isChat)
+            case .remind(let text, let person): return .remind(text: mask(text), to: person)
+            default: return self
+            }
+        }
     }
 
     public enum AnswerType: String, Codable, Sendable { case text, number, yesNo }

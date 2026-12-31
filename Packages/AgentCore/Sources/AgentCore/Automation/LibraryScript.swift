@@ -24,15 +24,21 @@ public struct LibraryScript: Identifiable, Equatable, Sendable {
     public let words: [String]
     /// 能用它就等于完全控制这台 Mac，放进来时是关着的，也不给任何人用。
     public let isDangerous: Bool
+    /// 放进来时带一条关着的定时，间隔跟着这个设置项。
+    private let follows: String?
 
     public var name: String { (fileName as NSString).deletingPathExtension }
 
-    private init(_ fileName: String, _ group: Group, trigger: MessageTrigger.Kind = .command, words: [String] = [], isDangerous: Bool = false) {
+    private init(
+        _ fileName: String, _ group: Group, trigger: MessageTrigger.Kind = .command, words: [String] = [], isDangerous: Bool = false,
+        follows: String? = nil
+    ) {
         self.fileName = fileName
         self.group = group
         self.trigger = trigger
         self.words = words
         self.isDangerous = isDangerous
+        self.follows = follows
     }
 
     public static let chat = LibraryScript("聊天.sh", .messages, trigger: .anything)
@@ -51,7 +57,9 @@ public struct LibraryScript: Identifiable, Equatable, Sendable {
         LibraryScript("内存.sh", .panel),
         LibraryScript("网站状态.js", .panel),
         LibraryScript("组件一览.sh", .panel),
+        LibraryScript("喝水提醒.sh", .others, follows: "EVERY"),
         LibraryScript("磁盘提醒.sh", .others),
+        LibraryScript("定期备份.sh", .others, follows: "EVERY"),
         LibraryScript("备份文件夹.sh", .others),
         LibraryScript("总结剪贴板.sh", .others),
         LibraryScript("运行快捷指令.sh", .others),
@@ -72,6 +80,10 @@ public struct LibraryScript: Identifiable, Equatable, Sendable {
     /// 刚放进来时的设置。owner 是你自己，只有你能用；没有联系人时谁都不能用。
     public func settings(owner: Contact?) -> ScriptSettings {
         var settings = ScriptSettings()
+        if let follows {
+            // 间隔马上会按设置项改过来，见 followSettings。
+            settings.schedules = [ScriptSchedule(spec: .every(seconds: 3600), isPaused: true, follows: follows)]
+        }
         guard group == .messages else { return settings }
         settings.isEnabled = !isDangerous
         settings.message = MessageTrigger(kind: trigger, words: words, allowed: isDangerous ? [] : Set([owner?.id].compactMap { $0 }))

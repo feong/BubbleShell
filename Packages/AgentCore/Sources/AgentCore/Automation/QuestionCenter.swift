@@ -5,8 +5,8 @@ public struct Question: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         /// 要不要运行。
         case confirm
-        /// 让不让 AI 试运行。
-        case confirmTrial
+        /// 让不让 AI 试运行。secrets 是要交给它的密钥。
+        case confirmTrial(secrets: [String])
         case parameter(ScriptParameter)
     }
 
@@ -223,7 +223,9 @@ extension Question.Kind {
     public var question: String {
         switch self {
         case .confirm: return "现在运行吗？"
-        case .confirmTrial: return "AI 想试运行它，可以吗？"
+        case .confirmTrial(let secrets):
+            guard !secrets.isEmpty else { return "AI 想试运行它，可以吗？" }
+            return "AI 想试运行它，还要用真的密钥：\(secrets.joined(separator: "、"))。可以吗？"
         case .parameter(let parameter): return parameter.question
         }
     }

@@ -1,5 +1,5 @@
 // 界面检查用的小工具：通过系统的辅助功能接口读窗口里的内容、点按钮。比 AppleScript 快得多。
-// 用法：ax dump|press|scroll|pick 进程编号 窗口 [文字]，或者 ax check-icons
+// 用法：ax dump|press|click|scroll|pick 进程编号 窗口 [文字]，或者 ax check-icons
 // 窗口写标题的一部分，"-" 是最前面的，"sheet" 是最前面的窗口上弹出的那一层。
 import AppKit
 import ApplicationServices
@@ -38,11 +38,26 @@ if arguments.dropFirst().first == "check-icons" {
     _ = NSWorkspace.shared.icon(forFile: "/System/Library/CoreServices/Finder.app").tiffRepresentation
     exit(0)
 }
-guard arguments.count >= 4, let pid = pid_t(arguments[2]) else { fatalError("用法：ax dump|press|scroll|pick 进程编号 窗口 [文字]") }
+guard arguments.count >= 4, let pid = pid_t(arguments[2]) else { fatalError("用法：ax dump|press|click|scroll|pick 进程编号 窗口 [文字]") }
 guard AXIsProcessTrusted() else {
     print("没有辅助功能权限")
     exit(3)
 }
+
+/// 真的用鼠标点一下控件的中间，宽的可以只点靠左的地方。
+func click(_ element: AXUIElement, within width: CGFloat = .infinity) -> Bool {
+    guard let position = value(element, kAXPositionAttribute), let size = value(element, kAXSizeAttribute) else { return false }
+    var point = CGPoint.zero, area = CGSize.zero
+    AXValueGetValue(position as! AXValue, .cgPoint, &point)
+    AXValueGetValue(size as! AXValue, .cgSize, &area)
+    let middle = CGPoint(x: point.x + min(area.width / 2, width), y: point.y + area.height / 2)
+    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: middle, mouseButton: .left)?.post(tap: .cghidEventTap)
+        usleep(80_000)
+    }
+    return true
+}
+
 let app = AXUIElementCreateApplication(pid)
 var windows: [AXUIElement] = []
 // app 刚打开或正忙时，系统会说一个窗口都没有，等它一会儿。
@@ -83,6 +98,14 @@ case "press":
         }
     }
     if !isPressed { print("没有“\(wanted)”这个按钮"); exit(1) }
+case "click":
+    // 点输入框或下拉菜单，后面接着用键盘。
+    let wanted = arguments[4]
+    let isFound = walk(window) { element in
+        ["AXTextField", "AXTextArea", "AXPopUpButton", "AXMenuButton"].contains(text(element, kAXRoleAttribute))
+            && labels(element).contains(wanted) && click(element)
+    }
+    if !isFound { print("没有“\(wanted)”这个输入框"); exit(1) }
 case "scroll":
     // 把最右边那一栏滚动到某个位置，0 是最上面，1 是最下面。
     var bars: [AXUIElement] = []
@@ -96,18 +119,7 @@ case "scroll":
 case "pick":
     // 点一下某段文字所在的位置，用来选列表里的一行。
     let isFound = walk(window) { element in
-        guard text(element, kAXRoleAttribute) == kAXStaticTextRole, text(element, kAXValueAttribute) == arguments[4],
-              let position = value(element, kAXPositionAttribute), let size = value(element, kAXSizeAttribute)
-        else { return false }
-        var point = CGPoint.zero, area = CGSize.zero
-        AXValueGetValue(position as! AXValue, .cgPoint, &point)
-        AXValueGetValue(size as! AXValue, .cgSize, &area)
-        let middle = CGPoint(x: point.x + min(area.width / 2, 20), y: point.y + area.height / 2)
-        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: middle, mouseButton: .left)?.post(tap: .cghidEventTap)
-            usleep(80_000)
-        }
-        return true
+        text(element, kAXRoleAttribute) == kAXStaticTextRole && text(element, kAXValueAttribute) == arguments[4] && click(element, within: 20)
     }
     if !isFound { print("没有找到“\(arguments[4])”"); exit(1) }
 default: fatalError("不认识 \(arguments[1])")

@@ -8,17 +8,20 @@ public struct ScriptInfo: Identifiable, Equatable, Sendable {
     public var url: URL
     /// 开头用 @param 声明的参数。
     public var parameters: [ScriptParameter]
-    /// 写得不对的 @param，给写脚本的人看。
+    /// 开头用 @setting 声明的设置项。
+    public var settings: [ScriptSetting]
+    /// 写得不对的 @param 和 @setting，给写脚本的人看。
     public var problems: [String]
 
     /// 不带扩展名的名字，显示用。
     public var name: String { url.deletingPathExtension().lastPathComponent }
 
-    public init(fileName: String, summary: String, url: URL, parameters: [ScriptParameter] = [], problems: [String] = []) {
+    public init(fileName: String, summary: String, url: URL, parameters: [ScriptParameter] = [], settings: [ScriptSetting] = [], problems: [String] = []) {
         self.fileName = fileName
         self.summary = summary
         self.url = url
         self.parameters = parameters
+        self.settings = settings
         self.problems = problems
     }
 }
@@ -170,29 +173,43 @@ public struct ScriptLibrary: Sendable {
         }
     }
 
-    /// 读开头的注释：第一行是说明，@param 开头的是参数。
+    private static let maximumHeader = 8192
+
     private static func info(of url: URL) -> ScriptInfo {
-        var info = ScriptInfo(fileName: url.lastPathComponent, summary: "", url: url)
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return info }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return ScriptInfo(fileName: url.lastPathComponent, summary: "", url: url) }
         defer { try? handle.close() }
+        return info(of: url, content: (try? handle.read(upToCount: maximumHeader)) ?? Data())
+    }
+
+    /// 读开头的注释：第一行是说明，@param 开头的是参数，@setting 开头的是设置项。编辑器里没保存的也这样读。
+    public static func info(of url: URL, content: Data) -> ScriptInfo {
+        var info = ScriptInfo(fileName: url.lastPathComponent, summary: "", url: url)
         // 截断处可能正好在一个汉字中间，所以不能要求整段都是有效的 UTF-8；二进制文件不会有注释。
-        guard let data = try? handle.read(upToCount: 8192), !data.contains(0) else { return info }
+        let data = content.prefix(maximumHeader)
+        guard !data.contains(0) else { return info }
         let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
         for (index, line) in lines.enumerated() {
             let text = line.trimmingCharacters(in: .whitespaces)
             if text.isEmpty || (index == 0 && text.hasPrefix("#!")) { continue }
             guard let marker = ["#", "//", "--"].first(where: { text.hasPrefix($0) }) else { break }
             let comment = text.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
-            guard comment.hasPrefix("@param") else {
-                if info.summary.isEmpty { info.summary = comment }
-                continue
-            }
+            let words = comment.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            let rest = words.count > 1 ? String(words[1]) : ""
             do {
-                let parameter = try ScriptParameter.parse(String(comment.dropFirst("@param".count)))
-                if info.parameters.contains(where: { $0.name == parameter.name }) { throw ReasonError("参数“\(parameter.name)”写了两次") }
-                info.parameters.append(parameter)
+                switch words.first {
+                case "@param":
+                    let parameter = try ScriptParameter.parse(rest)
+                    if info.parameters.contains(where: { $0.name == parameter.name }) { throw ReasonError("参数“\(parameter.name)”写了两次") }
+                    info.parameters.append(parameter)
+                case "@setting":
+                    let setting = try ScriptSetting.parse(rest)
+                    if info.settings.contains(where: { $0.name == setting.name }) { throw ReasonError("设置项“\(setting.name)”写了两次") }
+                    info.settings.append(setting)
+                default:
+                    if info.summary.isEmpty { info.summary = comment }
+                }
             } catch {
-                info.problems.append("第 \(index + 1) 行的 @param 不对：\(error.localizedDescription)。")
+                info.problems.append("第 \(index + 1) 行的 \(words.first ?? "") 不对：\(error.localizedDescription)。")
             }
         }
         return info

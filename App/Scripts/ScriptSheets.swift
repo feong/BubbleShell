@@ -9,6 +9,7 @@ struct ScriptSheetView: View {
         case .new(let kind): NameSheet(kind: kind)
         case .rename(let script): NameSheet(script: script)
         case .schedule(let script, let schedule): ScheduleEditor(script: script, schedule: schedule)
+        case .fill(let missing): MissingSettingsSheet(missing: missing)
         }
     }
 }
@@ -39,6 +40,7 @@ private struct NameSheet: View {
             TextField("名字", text: $name, prompt: Text("例如 备份文稿"))
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(save)
+                .accessibilityIdentifier("script.name")
             if script == nil, kind == .plain {
                 Picker("用什么写", selection: $type) {
                     ForEach(Self.types, id: \.suffix) { Text($0.title).tag($0.suffix) }

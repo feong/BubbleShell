@@ -85,7 +85,7 @@ struct MainWindow: View {
         ) { script in
             Button("移到废纸篓", role: .destructive) { Task { await model.trashScript(script) } }
         } message: { _ in
-            Text("它的定时和触发方式会一起删掉，运行历史还在。")
+            Text("它的设置、密钥、定时和触发方式会一起删掉，运行历史还在。")
         }
     }
 

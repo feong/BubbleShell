@@ -21,6 +21,10 @@ public struct AgentTrial: Codable, Equatable, Sendable {
     public var answers: [String] = []
     public var input: String?
     public var timeoutSeconds: Int?
+    /// 只给这一次用的设置项。
+    public var settings: [String: String]?
+    /// 要不要用真的密钥，要的话先问用户。
+    public var usesSecrets: Bool?
 }
 
 /// 试运行时，bubble 命令里会影响别人和以后的事都不真的做，只记下来。
