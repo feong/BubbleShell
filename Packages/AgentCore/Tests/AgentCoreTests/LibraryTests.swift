@@ -85,6 +85,29 @@ final class LibraryTests: XCTestCase {
         let left = await harness.core.reminders.list()
         XCTAssertTrue(left.isEmpty)
 
+        // 免打扰：脚本主动发的先不发，指令照常回复，恢复时只有一条汇总。
+        let on = await reply("免打扰两小时")
+        XCTAssertTrue(on.contains("免打扰打开了") && on.contains("恢复"), on)
+        try harness.add("通知.sh", "#!/bin/bash\nbubble send 到点了\n", permissions: 0o755)
+        let before = await harness.sender.sent.count
+        for _ in 1...3 { await harness.core.runNow(ScriptSchedule(spec: .every(seconds: 60)), of: "通知.sh") }
+        let during = await harness.sender.sent.count
+        XCTAssertEqual(during, before)
+        let state = await reply("免打扰 查看")
+        XCTAssertTrue(state.contains("已经有 3 条没发"), state)
+        let summary = await reply("恢复")
+        XCTAssertTrue(summary.contains("期间有 3 条没发") && summary.contains("通知.sh：3 条"), summary)
+        let after = await harness.sender.sent.count
+        XCTAssertEqual(after, before + 2)
+        let nothing = await reply("恢复")
+        XCTAssertEqual(nothing, "现在没有免打扰。")
+        let typo = await reply("免打扰 不存在的")
+        XCTAssertTrue(typo.contains("不是脚本的名字"), typo)
+        let one = await reply("免打扰 通知 到 18:30")
+        XCTAssertTrue(one.contains("“通知.sh”免打扰了"), one)
+        let back = await reply("恢复 通知")
+        XCTAssertEqual(back, "“通知.sh”的免打扰结束了，期间没有要发的消息。")
+
         let answer = await reply("今天吃什么")
         XCTAssertEqual(answer, "回答：今天吃什么")
         let fresh = await reply("新对话")

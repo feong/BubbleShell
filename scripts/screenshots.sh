@@ -17,7 +17,7 @@ FILES=/Users/Shared
 mkdir -p "$OUT" "$WORK/Scripts" "$FILES/文稿"
 source scripts/ui.sh
 
-for name in 状态.sh 进程.sh 提醒.sh 聊天.sh 帮助.sh 命令.sh 磁盘.sh CPU.sh 内存.sh 网站状态.js 组件一览.sh 磁盘提醒.sh 备份文件夹.sh; do
+for name in 状态.sh 进程.sh 提醒.sh 免打扰.sh 恢复.sh 聊天.sh 帮助.sh 命令.sh 磁盘.sh CPU.sh 内存.sh 网站状态.js 组件一览.sh 磁盘提醒.sh 备份文件夹.sh; do
   cp "$EXAMPLES/$name" "$WORK/Scripts/"
 done
 chmod 700 "$WORK/Scripts/"*
@@ -45,6 +45,8 @@ cat > "$WORK/settings.json" <<JSON
     $(command 状态.sh true command '"状态", "status"' "\"$ME\", \"$FAMILY\""),
     $(command 进程.sh true command '"进程", "ps"' "\"$ME\""),
     $(command 提醒.sh true command '"提醒", "remind"' "\"$ME\", \"$FAMILY\""),
+    $(command 免打扰.sh true command '"免打扰", "mute"' "\"$ME\""),
+    $(command 恢复.sh true command '"恢复", "unmute"' "\"$ME\""),
     $(command 帮助.sh true command '"帮助", "help"' "\"$ME\", \"$FAMILY\""),
     $(command 聊天.sh false anything '' "\"$ME\""),
     $(command 命令.sh false command '"命令", "sh"' ''),
@@ -135,6 +137,29 @@ keys s; sleep 1
 grep -q "it's" "$WORK/Scripts/组件一览.sh" || fail "没有保存"
 [ -x "$WORK/Scripts/组件一览.sh" ] || fail "保存后不能执行了"
 keys w
+
+# 免打扰：打开以后左下角看得到，点一下就恢复；期间没发的记在历史里
+"$TOOL" run 免打扰 2小时
+expect - "免打扰" "左下角没有显示免打扰"
+press - quiet.end
+grep -q '"all"' "$WORK/quiet.json" && fail "点了恢复，还在免打扰"
+"$TOOL" run 免打扰 2小时
+"$TOOL" run 免打扰 "CPU 18:30"
+"$TOOL" run 磁盘提醒 999999
+pick 脚本 磁盘提醒.sh
+sleep 1; shot 9-quiet
+[ "$(sqlite3 "$WORK/history.sqlite" "SELECT COUNT(*) FROM messages WHERE direction = 'muted'")" = 1 ] || fail "没发的没有记进历史"
+"$AX" scroll "$PID" - 1; sleep 1
+press - "快捷指令或终端"
+# macOS 26 上辅助功能的"点按"有时展不开，那就像人一样用鼠标点这一行。
+if [[ "$(dump -)" != *"免打扰，没有发"* ]]; then
+  echo "辅助功能没能展开这一行，改用鼠标点"
+  shot 9-quiet-before
+  pick - "快捷指令或终端"
+fi
+expect - "免打扰，没有发" "历史里没有标明免打扰"
+"$AX" scroll "$PID" - 1; sleep 1
+shot 9-quiet-history
 
 # 设置窗口
 keys , "command down" 2

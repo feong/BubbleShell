@@ -137,6 +137,11 @@ public actor HistoryStore {
         }
     }
 
+    /// 记下脚本这边发的一条，发出去了、没发出去，还是因为免打扰没有发。
+    public func note(sent text: String, _ receipt: SendReceipt, person: String, in run: Int64) {
+        note(receipt.status == .muted ? .muted : .sent, text, person: person, in: run, problem: receipt.problem)
+    }
+
     public func messages(in run: Int64) -> [RunMessage] {
         read("SELECT id, date, direction, person, text, problem FROM messages WHERE run = ?1 ORDER BY id", [.integer(run)]) { row in
             RunMessage(

@@ -30,6 +30,34 @@ final class APITests: XCTestCase {
         XCTAssertEqual(sent, [OutgoingMessage(recipient: Harness.owner.handle, text: "备份完成")])
     }
 
+    func testMessagesToMeWaitDuringQuietTime() async throws {
+        let quiet = QuietMode(file: nil)
+        await quiet.mute(nil, until: nil)
+        var settings = Harness.settings
+        settings.api.defaultRecipient = Harness.owner.handle
+        let history = HistoryStore(file: nil)
+        let router = APIRouter(
+            settings: settings, secrets: secrets,
+            messenger: Messenger(gateway: MessageGateway(sender: sender, source: FakeMessageSource()), settings: settings, quiet: quiet),
+            history: history
+        )
+        // 不是出错，调用的一方不用重试。
+        let mine = await router.respond(to: post("/hook/token-b", #"{"text": "洗好了"}"#), remote: "10.0.0.2")
+        XCTAssertEqual(mine.status, 202)
+        let result = try JSONDecoder().decode(APIRouter.SendResult.self, from: mine.body)
+        XCTAssertEqual(result, .init(ok: true, status: "muted", to: Harness.owner.handle, detail: nil))
+        let theirs = await router.respond(
+            to: post("/v1/messages", #"{"to": "xiaoming@example.com", "text": "y"}"#, token: "token-a"), remote: "10.0.0.2"
+        )
+        XCTAssertEqual(theirs.status, 200)
+        let texts = await sender.texts
+        XCTAssertEqual(texts, ["y"])
+        let events = await history.events([.api])
+        XCTAssertEqual(events.last?.text, "免打扰，没有发给 我：洗好了")
+        let held = await quiet.current.all?.held
+        XCTAssertEqual(held, [.init(script: nil, count: 1, failures: 0)])
+    }
+
     func testTokensAreRequiredAndNotInterchangeable() async {
         let router = makeRouter()
         let body = #"{"text": "x"}"#

@@ -22,6 +22,13 @@ struct MessagingTab: View {
                 Text("打开后，白名单里的人发来的消息可以触发脚本，还需要“完全磁盘访问权限”。不打开时，脚本照样能用 bubble send 发消息。").note()
             }
 
+            Section {
+                QuietControl(script: nil)
+                ForEach(model.quiet.scripts.keys.sorted(), id: \.self) { QuietControl(script: $0, title: $0) }
+            } footer: {
+                Text("只拦脚本、定时和接口主动发给你的消息。你从 iPhone 发的指令照常回复，提醒也照常发。没发的记在历史里，恢复时汇总成一条告诉你。").note()
+            }
+
             ForEach(model.settings.contacts) { ContactSection(contact: $0) }
             AddContact()
 

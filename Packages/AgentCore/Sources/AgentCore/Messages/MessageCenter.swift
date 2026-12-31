@@ -224,11 +224,10 @@ public actor MessageCenter {
     }
 
     private func reply(_ text: String, to contact: Contact, in run: Int64? = nil) async {
-        let receipt = await messenger.reply(text, to: contact.handle)
-        let problem = receipt.status == .failed ? receipt.detail ?? "没发出去" : nil
+        let receipt = await messenger.reply(text, to: contact.handle, because: .expected)
         if let run {
-            await history.note(.sent, text, person: contact.name, in: run, problem: problem)
-        } else if let problem {
+            await history.note(sent: text, receipt, person: contact.name, in: run)
+        } else if let problem = receipt.problem {
             await history.log(.error, "没能回复 \(contact.name)：\(problem)")
         }
     }

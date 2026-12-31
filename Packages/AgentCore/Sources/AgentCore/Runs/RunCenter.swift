@@ -24,10 +24,12 @@ public actor RunCenter {
         public var trigger: Trigger?
         /// 编辑器里还没保存的内容，只有试运行时有。
         public var draft: Data?
+        /// 由别的脚本运行时，最初是谁在 iPhone 上发的消息。
+        public var asker: Contact?
 
         public init(
             script: String, arguments: [String] = [], origin: RunRecord.Origin,
-            input: Data? = nil, trigger: Trigger? = nil, draft: Data? = nil
+            input: Data? = nil, trigger: Trigger? = nil, draft: Data? = nil, asker: Contact? = nil
         ) {
             self.script = script
             self.arguments = arguments
@@ -35,6 +37,7 @@ public actor RunCenter {
             self.input = input
             self.trigger = trigger
             self.draft = draft
+            self.asker = asker ?? trigger?.contact
         }
     }
 
@@ -73,6 +76,12 @@ public actor RunCenter {
         var origin: RunRecord.Origin
         var person: Contact?
         var clock: RunClock
+        /// 谁在 iPhone 上等着这次运行。发给他的是回复，发给别人的是主动找人。
+        var asker: Contact?
+
+        func reason(toSend person: Contact) -> SendReason {
+            asker?.id == person.id ? .expected : .unprompted(script: script)
+        }
     }
 
     private struct Entry {
@@ -97,6 +106,7 @@ public actor RunCenter {
     private let history: HistoryStore
     private let questions: QuestionCenter
     private let messenger: Messenger
+    private let quiet: QuietMode
     private let environment: ShellEnvironment
     private let paths: AppPaths
     private var settings: AppSettings
@@ -105,7 +115,7 @@ public actor RunCenter {
 
     public init(
         settings: AppSettings, library: ScriptLibrary, runner: ProcessRunning, history: HistoryStore,
-        questions: QuestionCenter, messenger: Messenger, environment: ShellEnvironment, paths: AppPaths
+        questions: QuestionCenter, messenger: Messenger, quiet: QuietMode, environment: ShellEnvironment, paths: AppPaths
     ) {
         self.settings = settings
         self.library = library
@@ -113,6 +123,7 @@ public actor RunCenter {
         self.history = history
         self.questions = questions
         self.messenger = messenger
+        self.quiet = quiet
         self.environment = environment
         self.paths = paths
     }
@@ -192,7 +203,7 @@ public actor RunCenter {
         let run = await history.begin(name, origin: origin, person: person?.name, arguments: given, outcome: .waiting)
         if let trigger = request.trigger { await history.note(.received, trigger.message, person: trigger.contact.name, in: run) }
         let context = Context(
-            token: TokenGenerator.make(), run: run, script: name, origin: origin, person: person, clock: RunClock()
+            token: TokenGenerator.make(), run: run, script: name, origin: origin, person: person, clock: RunClock(), asker: request.asker
         )
         entries[context.token] = Entry(context: context, process: ProcessBox(), startedAt: Date(), isWaiting: true)
         notify()
@@ -325,7 +336,12 @@ public actor RunCenter {
     ) async -> Answer {
         // 没打开收消息时，iPhone 上回答了也收不到，所以只在 Mac 上问。
         let isAtMac = !usesPhone && (context.origin == .manual || context.origin == .trial)
-        let phone = settings.messaging.isReceiving && !isAtMac ? contact : nil
+        var phone = settings.messaging.isReceiving && !isAtMac ? contact : nil
+        // 免打扰时不去问你，留在 Mac 上等。你自己从 iPhone 上发起的照常问。
+        if let person = phone, person.id == settings.owner?.id, context.reason(toSend: person) != .expected, await quiet.isQuiet(context.script) {
+            if let run = context.run { await history.note(.muted, "提问：\(kind.question)", person: person.name, in: run) }
+            phone = nil
+        }
         context.clock.pause()
         entries[context.token]?.isWaiting = true
         notify()
@@ -338,12 +354,11 @@ public actor RunCenter {
         let history = self.history
         let answer = await questions.ask(
             kind, script: context.script, run: context.run, handle: phone?.handle, timeout: timeout
-        ) { question in
+        ) { [phone] question in
             guard let phone else { return }
-            let receipt = await messenger.send(question.messageText, to: phone.handle)
+            let receipt = await messenger.send(question.messageText, to: phone.handle, because: .expected)
             if let run = context.run {
-                let problem = receipt.status == .failed ? receipt.detail : nil
-                await history.note(.question, question.kind.question, person: phone.name, in: run, problem: problem)
+                await history.note(.question, question.kind.question, person: phone.name, in: run, problem: receipt.problem)
             }
         }
         if let run = context.run {

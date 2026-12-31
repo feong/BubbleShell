@@ -118,6 +118,16 @@ final class ScheduleTests: XCTestCase {
         XCTAssertEqual(due.map(\.wasMissed), [true])
     }
 
+    func testDurationsInPlainWords() {
+        for (text, seconds) in [
+            ("半小时", 1800), ("半个小时", 1800), ("一个半小时", 5400), ("两小时", 7200), ("十分钟", 600), ("二十五分钟", 1500),
+            ("三 天", 259_200), ("1h30m", 5400), ("2小时", 7200)
+        ] {
+            XCTAssertEqual(ScheduleParser.duration(text), seconds, text)
+        }
+        for text in ["两", "十", "明天", "小时", "三只猫", ""] { XCTAssertNil(ScheduleParser.duration(text), text) }
+    }
+
     func testReminderText() {
         let now = date("2027-01-01 10:00")
         func parse(_ text: String) -> String? {

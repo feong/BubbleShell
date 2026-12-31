@@ -12,11 +12,16 @@ WORK="$(mktemp -d)"
 [ -e "$DB" ] || { echo "这台机器上没有消息库，跳过"; exit 0; }
 
 mkdir "$WORK/Scripts"
-cp Packages/AgentCore/Sources/AgentCore/Examples/命令.sh "$WORK/Scripts/"
+cp Packages/AgentCore/Sources/AgentCore/Examples/{命令,免打扰,恢复}.sh "$WORK/Scripts/"
+printf '#!/bin/bash\nbubble send 到点了\n' > "$WORK/Scripts/通知.sh"
+chmod 700 "$WORK/Scripts/"*
 cat > "$WORK/settings.json" <<'JSON'
 { "messaging": { "isReceiving": true, "opensMessagesAtLaunch": false },
   "contacts": [ { "id": "00000000-0000-0000-0000-000000000001", "name": "测试", "handle": "+15555550100", "isOwner": true } ],
-  "scripts": { "命令.sh": { "message": { "kind": "command", "words": ["命令", "sh"], "allowed": ["00000000-0000-0000-0000-000000000001"] } } } }
+  "scripts": {
+    "命令.sh": { "message": { "kind": "command", "words": ["命令", "sh"], "allowed": ["00000000-0000-0000-0000-000000000001"] } },
+    "免打扰.sh": { "message": { "kind": "command", "words": ["免打扰"], "allowed": ["00000000-0000-0000-0000-000000000001"] } },
+    "恢复.sh": { "message": { "kind": "command", "words": ["恢复"], "allowed": ["00000000-0000-0000-0000-000000000001"] } } } }
 JSON
 
 open -n --env BUBBLESHELL_HOME="$WORK" "$APP"
@@ -73,5 +78,17 @@ history "SELECT kind, COALESCE(person, ''), text FROM events"
 [ "$(history "SELECT output FROM runs WHERE outcome = 'success'")" = "中文 42" ] || { echo "失败：没有执行收到的命令"; exit 1; }
 [ "$(history "SELECT COUNT(*) FROM events WHERE kind = 'blocked'")" = 3 ] || { echo "失败：该拦的没有拦"; exit 1; }
 for name in stranger sms group; do [ ! -e "$WORK/$name" ] || { echo "失败：执行了不该执行的 $name"; exit 1; }; done
+
+# 免打扰：从 iPhone 打开以后，脚本主动发的先不发，恢复时把条数告诉你。
+done_runs() { history "SELECT COUNT(*) FROM runs WHERE script = '$1' AND outcome = 'success'"; }
+wait_run() { for _ in $(seq 1 20); do [ "$(done_runs "$1")" = 1 ] && return; sleep 1; done; echo "失败：$1 没有运行"; exit 1; }
+receive 5 +15555550100 iMessage 45 '免打扰2小时'
+wait_run 免打扰.sh
+BUBBLESHELL_HOME="$WORK" "$APP/Contents/MacOS/BubbleShell" run 通知
+[ "$(history "SELECT direction FROM messages WHERE text = '到点了'")" = muted ] || { echo "失败：免打扰时还是发了"; exit 1; }
+receive 6 +15555550100 iMessage 45 '恢复'
+wait_run 恢复.sh
+history "SELECT output FROM runs WHERE script IN ('免打扰.sh', '恢复.sh')"
+history "SELECT output FROM runs WHERE script = '恢复.sh'" | grep -q "期间有 1 条没发" || { echo "失败：恢复时没有汇总"; exit 1; }
 PASSED=yes
-echo "通过：白名单里的 iMessage 会执行，陌生人、短信和群聊不会"
+echo "通过：白名单里的 iMessage 会执行，陌生人、短信和群聊不会，免打扰能打开和恢复"

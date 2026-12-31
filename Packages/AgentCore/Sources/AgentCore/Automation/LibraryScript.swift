@@ -41,6 +41,8 @@ public struct LibraryScript: Identifiable, Equatable, Sendable {
         LibraryScript("状态.sh", .messages, words: ["状态", "status"]),
         LibraryScript("进程.sh", .messages, words: ["进程", "ps"]),
         LibraryScript("提醒.sh", .messages, words: ["提醒", "remind"]),
+        LibraryScript("免打扰.sh", .messages, words: ["免打扰", "mute"]),
+        LibraryScript("恢复.sh", .messages, words: ["恢复", "unmute"]),
         chat,
         LibraryScript("帮助.sh", .messages, words: ["帮助", "help"]),
         LibraryScript("命令.sh", .messages, words: ["命令", "sh"], isDangerous: true),

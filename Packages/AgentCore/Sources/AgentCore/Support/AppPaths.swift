@@ -9,6 +9,7 @@ public struct AppPaths: Sendable {
     public var settingsFile: URL { root.appendingPathComponent("settings.json") }
     public var scheduleFile: URL { root.appendingPathComponent("schedule.json") }
     public var remindersFile: URL { root.appendingPathComponent("reminders.json") }
+    public var quietFile: URL { root.appendingPathComponent("quiet.json") }
     public var cursorFile: URL { root.appendingPathComponent("cursor.json") }
     public var accessFile: URL { root.appendingPathComponent("access.json") }
     public var questionsFile: URL { root.appendingPathComponent("questions.json") }

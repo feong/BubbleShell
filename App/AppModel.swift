@@ -43,6 +43,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var panelCards: [PanelCard] = []
     @Published private(set) var questions: [Question] = []
     @Published private(set) var reminders: [Reminder] = []
+    @Published private(set) var quiet = QuietState()
     @Published private(set) var nextRuns: [UUID: Date] = [:]
     /// 历史有变化就加一，显示历史的地方据此刷新。
     @Published private(set) var historyRevision = 0
@@ -169,6 +170,7 @@ final class AppModel: ObservableObject {
         await core.panel.setObserver { cards in Task { @MainActor in AppModel.shared.panelCards = cards } }
         await core.scheduler.setObserver { next in Task { @MainActor in AppModel.shared.nextRuns = next } }
         await core.reminders.setObserver { reminders in Task { @MainActor in AppModel.shared.reminders = reminders } }
+        await core.quiet.setObserver { quiet in Task { @MainActor in AppModel.shared.quiet = quiet } }
         await core.questions.setObserver { questions in
             Task { @MainActor in
                 AppModel.shared.questions = questions
@@ -315,14 +317,22 @@ final class AppModel: ObservableObject {
     }
 
     func sendTest(to contact: Contact) async -> String {
-        let receipt = await core.messenger.send("BubbleShell 测试消息。", to: contact.handle)
+        let receipt = await core.messenger.send("BubbleShell 测试消息。", to: contact.handle, because: .expected)
         switch receipt.status {
         case .delivered: return "已送达"
         case .sent: return "已发出"
         case .unconfirmed: return "已交给“信息”，没法确认有没有送达"
         case .failed: return "没发出去：\(receipt.detail ?? "")"
+        case .muted: return "正在免打扰，没有发"
         }
     }
+
+    // MARK: 免打扰
+
+    /// script 为 nil 时是全部，until 为 nil 时一直到手动恢复。
+    func mute(_ script: String?, until: Date?) { Task { await core.quiet.mute(script, until: until) } }
+
+    func unmute(_ script: String?) { Task { await core.unmute(script) } }
 
     func removeReminder(_ reminder: Reminder) {
         Task { _ = try? await core.reminders.remove(reminder.id) }

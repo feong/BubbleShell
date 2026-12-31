@@ -46,7 +46,12 @@ struct MainWindow: View {
                     Label(page.title, systemImage: page.icon).tag(page)
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { SidebarStatus() }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    if !model.quiet.isOff { QuietBanner() }
+                    SidebarStatus()
+                }
+            }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 260)
         } detail: {
             Group {
@@ -83,6 +88,36 @@ struct MainWindow: View {
 
     private func isPresented<Value>(_ path: ReferenceWritableKeyPath<AppModel, Value?>) -> Binding<Bool> {
         Binding(get: { model[keyPath: path] != nil }, set: { if !$0 { model[keyPath: path] = nil } })
+    }
+}
+
+/// 免打扰时显示在左下角，点一下就恢复。
+private struct QuietBanner: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "moon.fill").foregroundStyle(.indigo)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.callout)
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            Button("恢复") { model.unmute(nil) }
+                .controlSize(.small)
+                .accessibilityIdentifier("quiet.end")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .overlay(alignment: .top) { Divider() }
+        .help(model.quiet.description)
+    }
+
+    private var title: String { model.quiet.all == nil ? "\(model.quiet.scripts.count) 个脚本免打扰" : "免打扰" }
+
+    private var detail: String? {
+        if let all = model.quiet.all { return all.ending }
+        return model.quiet.scripts.count == 1 ? model.quiet.scripts.first?.value.ending : nil
     }
 }
 

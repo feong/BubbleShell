@@ -49,7 +49,10 @@ extension AppModel {
             let renamed = try core.library.rename(script, to: name)
             guard renamed != script.fileName else { return nil }
             settings.rename(script.fileName, to: renamed)
-            Task { await history.rename(script.fileName, to: renamed) }
+            Task {
+                await history.rename(script.fileName, to: renamed)
+                await core.quiet.rename(script.fileName, to: renamed)
+            }
             showScript(renamed)
             return nil
         } catch {
@@ -78,6 +81,7 @@ extension AppModel {
             return
         }
         settings.forget(script.fileName)
+        Task { await core.quiet.forget(script.fileName) }
         dropResult(of: script.fileName)
         refreshScripts()
         if selectedScript == script.fileName { selectedScript = scripts.first?.fileName }

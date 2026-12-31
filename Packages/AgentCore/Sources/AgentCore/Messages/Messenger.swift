@@ -1,6 +1,6 @@
 import Foundation
 
-/// 发 iMessage 的唯一出口：限速，记住自己发过什么，太长的回复分段。
+/// 发 iMessage 的唯一出口：免打扰时拦下主动发给你的，限速，记住自己发过什么，太长的回复分段。
 public actor Messenger {
     private struct Sent {
         var handle: String
@@ -14,23 +14,41 @@ public actor Messenger {
     private static let echoWindow: TimeInterval = 180
 
     private let gateway: MessageGateway
+    private let quiet: QuietMode
     private var maximumReplyLength: Int
+    private var owner: Contact?
     private var limiter = RateLimiter()
     private var recent: [Sent] = []
     private var chats: [String: String] = [:]
     private var rest: [String: String] = [:]
 
-    public init(gateway: MessageGateway, settings: AppSettings) {
+    public init(gateway: MessageGateway, settings: AppSettings, quiet: QuietMode = QuietMode(file: nil)) {
         self.gateway = gateway
+        self.quiet = quiet
         maximumReplyLength = settings.messaging.maximumReplyLength
+        owner = settings.owner
     }
 
-    public func update(_ settings: AppSettings) { maximumReplyLength = settings.messaging.maximumReplyLength }
+    public func update(_ settings: AppSettings) {
+        maximumReplyLength = settings.messaging.maximumReplyLength
+        owner = settings.owner
+    }
 
     /// 收到消息时记下会话，回复就回到原来的会话里。
     public func remember(chat: String?, for handle: String) { chats[handle] = chat }
 
-    public func send(_ text: String, to handle: String, now: Date = Date()) async -> SendReceipt {
+    public func send(_ text: String, to handle: String, because reason: SendReason, now: Date = Date()) async -> SendReceipt {
+        if await isHeld(handle, reason, now: now) { return SendReceipt(status: .muted) }
+        return await deliver(text, to: handle, now: now)
+    }
+
+    /// 免打扰只管发给你自己的，发给别人的不受影响。
+    private func isHeld(_ handle: String, _ reason: SendReason, now: Date) async -> Bool {
+        guard case .unprompted(let script, let isFailure) = reason, handle == owner?.handle else { return false }
+        return await quiet.hold(script, isFailure: isFailure, now: now)
+    }
+
+    private func deliver(_ text: String, to handle: String, now: Date = Date()) async -> SendReceipt {
         guard limiter.allow(handle, limit: Self.maximumPerMinute, now: now) else {
             return SendReceipt(status: .failed, detail: "一分钟内发得太多，已停止发送")
         }
@@ -41,11 +59,18 @@ public actor Messenger {
     }
 
     /// 回复太长时先发一段，剩下的等对方回复"更多"再发。
-    public func reply(_ text: String, to handle: String) async -> SendReceipt {
+    public func reply(_ text: String, to handle: String, because reason: SendReason) async -> SendReceipt {
+        if await isHeld(handle, reason, now: Date()) { return SendReceipt(status: .muted) }
         let part = ReplySplitter.split(text, limit: max(200, maximumReplyLength))
         rest[handle] = part.rest
         let tail = part.rest.map { "\n…还有 \($0.count) 字，回复“更多”接着看。" } ?? ""
-        return await send(part.head + tail, to: handle)
+        return await deliver(part.head + tail, to: handle)
+    }
+
+    /// 免打扰结束后，把期间没发的汇总成一条发给你。什么都没拦下就不发，返回 nil。
+    public func tell(_ summary: QuietSummary) async -> SendReceipt? {
+        guard summary.count > 0, let owner else { return nil }
+        return await reply(summary.text, to: owner.handle, because: .expected)
     }
 
     /// 还没发完的内容。取走后就不再留着。

@@ -115,6 +115,7 @@ private struct MessageRow: View {
         switch message.direction {
         case .received, .answer: return "arrow.down.left"
         case .sent, .question: return "arrow.up.right"
+        case .muted: return "moon"
         }
     }
 }

@@ -1,16 +1,18 @@
 import Foundation
 
-/// 脚本里 bubble 命令的后台：发消息、提问、问大模型、设提醒，以及让快捷指令运行脚本。
+/// 脚本里 bubble 命令的后台：发消息、提问、问大模型、设提醒、开关免打扰，以及让快捷指令运行脚本。
 public actor ToolService {
     private static let maximumTextLength = 5000
     private static let sendsPerMinute = 10
     private static let questionsPerMinute = 20
     private static let maximumTurnsKept = 100
 
+    private let library: ScriptLibrary
     private let runs: RunCenter
     private let messages: MessageCenter
     private let messenger: Messenger
     private let reminders: ReminderStore
+    private let quiet: QuietMode
     private let history: HistoryStore
     private let makeLLM: @Sendable (LLMSettings) throws -> LLMClient
     private var settings: AppSettings
@@ -20,14 +22,16 @@ public actor ToolService {
     private var chats: [String: [ChatTurn]] = [:]
 
     public init(
-        settings: AppSettings, runs: RunCenter, messages: MessageCenter, messenger: Messenger, reminders: ReminderStore,
-        history: HistoryStore, makeLLM: @escaping @Sendable (LLMSettings) throws -> LLMClient
+        settings: AppSettings, library: ScriptLibrary, runs: RunCenter, messages: MessageCenter, messenger: Messenger,
+        reminders: ReminderStore, quiet: QuietMode, history: HistoryStore, makeLLM: @escaping @Sendable (LLMSettings) throws -> LLMClient
     ) {
         self.settings = settings
+        self.library = library
         self.runs = runs
         self.messages = messages
         self.messenger = messenger
         self.reminders = reminders
+        self.quiet = quiet
         self.history = history
         self.makeLLM = makeLLM
     }
@@ -42,7 +46,7 @@ public actor ToolService {
             guard context != nil else { return .failure("这次运行已经结束，或者不是由 BubbleShell 启动的。") }
         }
         if case .run(let script, let arguments, let input) = request.action {
-            return await run(script, arguments, input, isInScript: context != nil)
+            return await run(script, arguments, input, from: context)
         }
         guard let context else { return .failure("只有 BubbleShell 运行的脚本才能用这个命令。") }
         do {
@@ -74,14 +78,23 @@ public actor ToolService {
         case .commands:
             let person = try recipient(nil, in: context)
             return .line(await messages.commandList(for: person))
+        case .mute(let text): return try await mute(text, in: context)
+        case .unmute(let text): return try await unmute(text, in: context)
+        case .listQuiet: return .line(await quiet.current.description)
+        case .checkQuiet:
+            // 你从 iPhone 上发起的，发给你的都是回复，不会被拦。
+            guard let owner = settings.owner, context.reason(toSend: owner) != .expected else { return ExternalResult(exitCode: 1) }
+            return ExternalResult(exitCode: await quiet.isQuiet(context.script) ? 0 : 1)
         }
     }
 
     // MARK: 运行脚本
 
     /// 只能从这台 Mac 上来，局域网接口没有这个功能。
-    private func run(_ script: String, _ arguments: [String], _ input: Data?, isInScript: Bool) async -> ExternalResult {
-        let report = await runs.run(.init(script: script, arguments: arguments, origin: isInScript ? .script : .external, input: input))
+    private func run(_ script: String, _ arguments: [String], _ input: Data?, from context: RunCenter.Context?) async -> ExternalResult {
+        let report = await runs.run(.init(
+            script: script, arguments: arguments, origin: context == nil ? .external : .script, input: input, asker: context?.asker
+        ))
         guard let code = report.exitCode else { return .failure(report.text, exitCode: ExternalResult.couldNotRun) }
         let note = code == ExternalResult.wasStopped && report.outcome != .success ? "运行太久或者被停掉了。\n" : ""
         return ExternalResult(output: report.output, errorOutput: report.errorOutput + note, exitCode: code)
@@ -117,10 +130,10 @@ public actor ToolService {
         guard limiter.allow("send:\(context.script)", limit: Self.sendsPerMinute) else {
             throw ReasonError("发得太快，每个脚本一分钟最多 \(Self.sendsPerMinute) 条。")
         }
-        let receipt = await messenger.send(body, to: person.handle)
-        let problem = receipt.status == .failed ? receipt.detail ?? "没发出去" : nil
-        if let run = context.run { await history.note(.sent, body, person: person.name, in: run, problem: problem) }
-        if let problem { throw ReasonError("没发出去：\(problem)") }
+        let receipt = await messenger.send(body, to: person.handle, because: context.reason(toSend: person))
+        if let run = context.run { await history.note(sent: body, receipt, person: person.name, in: run) }
+        if let problem = receipt.problem { throw ReasonError("没发出去：\(problem)") }
+        // 因为免打扰没发的不算失败，也不打印什么，免得混进脚本的输出里。脚本想知道就用 bubble mute --check。
         if person.id == context.person?.id { await runs.noteSpoken(context.token) }
         return ExternalResult()
     }
@@ -188,5 +201,45 @@ public actor ToolService {
         guard date > Date() else { throw ReasonError("这个时间已经过了。") }
         let reminder = try await reminders.add(content, at: date, for: person.handle)
         return .line("好，\(ScheduleParser.format(date))提醒：\(content)（编号 \(reminder.id)）")
+    }
+
+    // MARK: 免打扰
+
+    private func mute(_ text: String, in context: RunCenter.Context) async throws -> ExternalResult {
+        try forbidOnPanel(context, "开关免打扰")
+        guard settings.owner != nil else { throw ReasonError("还没有设置你自己的 iMessage 地址，本来就不会给你发消息。") }
+        let (name, until) = QuietMode.parse(text)
+        let script = try name.map(find)
+        await quiet.mute(script, until: until)
+        let period = QuietPeriod(until: until)
+        guard let script else {
+            return .line("免打扰打开了，\(period.ending)。脚本主动发的消息先不发，你发的指令照常回复。")
+        }
+        return .line("“\(script)”免打扰了，\(period.ending)。它主动发的消息先不发。")
+    }
+
+    private func unmute(_ text: String, in context: RunCenter.Context) async throws -> ExternalResult {
+        try forbidOnPanel(context, "开关免打扰")
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = await quiet.current
+        var script: String?
+        // 脚本已经不在了，名字对得上也能恢复。
+        if !name.isEmpty { script = try current.scripts[name] == nil ? find(name) : name }
+        guard let summary = await quiet.unmute(script) else {
+            guard let script else { return .line("现在没有免打扰。") }
+            return .line("“\(script)”没有单独免打扰" + (current.all == nil ? "。" : "，现在是全部免打扰。"))
+        }
+        // 你从 iPhone 上发来的，汇总就是对它的回复；不然另外发一条给你。
+        if let owner = settings.owner, context.reason(toSend: owner) == .expected { return .line(summary.text) }
+        if let problem = await messenger.tell(summary)?.problem { throw ReasonError("免打扰结束了，但汇总没发出去：\(problem)") }
+        return .line(summary.isStillQuiet ? summary.text : "免打扰结束了。")
+    }
+
+    private func find(_ name: String) throws -> String {
+        do {
+            return try library.find(name).fileName
+        } catch ScriptError.notFound {
+            throw ReasonError("“\(name)”不是脚本的名字，也不像时间。可以写“2小时”“18:30”“明天 8:00”，或者脚本名，例如“磁盘提醒 2小时”。")
+        }
     }
 }

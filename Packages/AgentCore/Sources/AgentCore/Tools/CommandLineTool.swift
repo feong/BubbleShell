@@ -17,6 +17,9 @@ public struct CommandLineTool {
              --chat 记得之前聊的，--forget 重新开始
       bubble remind 时间 内容               到时候发一条提醒，例如 18:30 关火、10m 关火
              --list 列出，--cancel 编号 删除
+      bubble mute [脚本] [多久]             免打扰：先不主动发消息给你，例如 mute 2小时、mute 磁盘提醒 18:30
+             --list 看现在的，--check 这个脚本发给你的会被拦就正常退出
+      bubble unmute [脚本]                  结束免打扰，没发的汇总成一条
       bubble commands                       列出发消息的人能用的指令
 
     任何地方：
@@ -125,6 +128,14 @@ public struct CommandLineTool {
             return try send(.remind(text: words.rest.joined(separator: " "), to: person))
         case "commands":
             return try send(.commands)
+        case "mute":
+            if words.take(flag: "--list") { return try send(.listQuiet) }
+            if words.take(flag: "--check") { return try send(.checkQuiet) }
+            try words.finishOptions()
+            return try send(.mute(words.rest.joined(separator: " ")))
+        case "unmute":
+            try words.finishOptions()
+            return try send(.unmute(words.rest.joined(separator: " ")))
         default:
             throw ReasonError("没有 \(command) 这个用法。\n\n\(Self.usage)")
         }

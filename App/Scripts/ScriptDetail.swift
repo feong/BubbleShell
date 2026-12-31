@@ -158,6 +158,7 @@ struct ScriptDetail: View {
                 Text("自动运行前先问我")
                 Text("在这台 Mac 上弹窗，也发消息问你的 iPhone。没人回答就不运行。")
             }
+            QuietControl(script: name)
             Picker("最长运行", selection: settings.timeoutSeconds) {
                 Text("和其他脚本一样（\(ScheduleParser.describe(seconds: model.settings.general.timeoutSeconds))）").tag(Int?.none)
                 ForEach(timeouts, id: \.self) { seconds in

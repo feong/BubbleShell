@@ -3,7 +3,8 @@ import Charts
 import SwiftUI
 
 /// 画出卡片的内容。标题和边框由外面加，这样面板和编辑器的预览能共用。
-struct CardContent: View {
+/// 图表画起来费事，用的时候加 .equatable()，内容没变就不重画。
+struct CardContent: View, Equatable {
     let card: Card
 
     var body: some View {

@@ -8,6 +8,8 @@ public enum DeliveryStatus: String, Codable, Sendable {
     /// "信息"接受了，但在等待时间内没有查到结果。
     case unconfirmed
     case failed
+    /// 正在免打扰，没有发。
+    case muted
 }
 
 public struct SendReceipt: Equatable, Sendable {
@@ -18,6 +20,9 @@ public struct SendReceipt: Equatable, Sendable {
         self.status = status
         self.detail = detail
     }
+
+    /// 没发出去的原因。因为免打扰没发的不算。
+    var problem: String? { status == .failed ? detail ?? "没发出去" : nil }
 }
 
 /// 所有发送都经过这里：一次只发一条，发完回数据库里查结果。

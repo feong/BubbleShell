@@ -107,16 +107,21 @@ public actor APIRouter {
             return Self.error(403, "收件人不在白名单里")
         }
 
-        let receipt = await messenger.send(text, to: recipient)
+        let receipt = await messenger.send(text, to: recipient, because: .unprompted(script: nil))
         let name = settings.contact(for: recipient)?.name ?? recipient
-        let problem = receipt.status == .failed ? "没发出去，\(receipt.detail ?? "")。" : ""
-        await history.log(.api, "\(problem)发给 \(name)：\(text)", person: remote)
+        let note: String
+        switch receipt.status {
+        case .muted: note = "免打扰，没有"
+        case .failed: note = "没发出去，\(receipt.detail ?? "")。"
+        case .delivered, .sent, .unconfirmed: note = ""
+        }
+        await history.log(.api, "\(note)发给 \(name)：\(text)", person: remote)
         let result = SendResult(
             ok: receipt.status != .failed, status: receipt.status.rawValue, to: recipient, detail: receipt.detail
         )
         switch receipt.status {
         case .delivered, .sent: return .json(200, result)
-        case .unconfirmed: return .json(202, result)
+        case .unconfirmed, .muted: return .json(202, result)
         case .failed: return .json(502, result)
         }
     }

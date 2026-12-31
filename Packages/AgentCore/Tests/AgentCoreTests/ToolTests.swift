@@ -75,10 +75,62 @@ final class ToolTests: XCTestCase {
         XCTAssertTrue(reason.contains("面板"))
     }
 
+    func testMutedScriptsCanTell() async throws {
+        await harness.core.quiet.mute(nil, until: nil)
+        // 不算发送失败，脚本接着跑。发给别人的不受影响。
+        let muted = try await run("set -e\nbubble mute --check\nbubble send x\nbubble send --to 小明 y\necho 接着跑", origin: .schedule)
+        XCTAssertEqual(muted.exitCode, 0, muted.text)
+        XCTAssertEqual(muted.text, "接着跑")
+        let sent = await harness.sender.sent
+        XCTAssertEqual(sent.map(\.text), ["y"])
+        let messages = await harness.core.history.messages(in: muted.run ?? 0)
+        XCTAssertEqual(messages.map(\.direction), [.muted, .sent])
+        XCTAssertEqual(messages.first?.text, "x")
+
+        // 我从 iPhone 上发起的，脚本里发给我的、它再运行的脚本发给我的，都是回复。
+        try harness.add("b.sh", "#!/bin/bash\nbubble send 里层\n", permissions: 0o755)
+        try harness.add("a.sh", "#!/bin/bash\nbubble mute --check && echo 不对\nbubble send 外层\nbubble run b.sh\n", permissions: 0o755)
+        await harness.receive("a")
+        let replies = await harness.sender.texts
+        XCTAssertEqual(replies, ["y", "外层", "里层"])
+
+        // 别人发起的，发给我的仍然算打扰。
+        try harness.add("a.sh", "#!/bin/bash\nbubble send --to 我 有人找你\nbubble send 好的\n", permissions: 0o755)
+        await harness.receive("a", from: Harness.friend)
+        let last = await harness.sender.sent.last
+        XCTAssertEqual(last?.recipient, Harness.friend.handle)
+        XCTAssertEqual(last?.text, "好的")
+        let count = await harness.sender.sent.count
+        XCTAssertEqual(count, 4)
+    }
+
+    func testScriptsCanSwitchQuietMode() async throws {
+        let on = try await run("bubble mute a 2小时 && bubble mute 30m && bubble mute --list", origin: .schedule)
+        XCTAssertEqual(on.exitCode, 0, on.text)
+        let state = await harness.core.quiet.current
+        XCTAssertNotNil(state.all?.until)
+        XCTAssertEqual(state.scripts.keys.map { $0 }, ["a.sh"])
+        _ = try await run("bubble send 一", origin: .schedule)
+        try harness.add("b.sh", "#!/bin/bash\nbubble send 二\n", permissions: 0o755)
+        _ = await harness.core.runs.run(.init(script: "b.sh", origin: .external))
+        // 不是从 iPhone 上结束的，汇总另外发一条，不混在脚本的输出里。
+        let off = try await run("bubble unmute", origin: .schedule)
+        XCTAssertEqual(off.output, "免打扰结束了。\n")
+        let texts = await harness.sender.texts
+        XCTAssertEqual(texts.count, 1)
+        XCTAssertTrue(texts.first?.contains("期间有 2 条没发") ?? false)
+        let again = try await run("bubble unmute; bubble mute --check || echo 没有", origin: .schedule)
+        XCTAssertEqual(again.output, "现在没有免打扰。\n没有\n")
+        let bad = try await run("bubble mute 没有这个", origin: .schedule)
+        XCTAssertNotEqual(bad.exitCode, 0)
+        try harness.add("b.sh", "#!/bin/bash\nbubble mute\n", permissions: 0o755)
+        guard case .failed = await harness.core.runs.runForPanel("b.sh") else { return XCTFail("面板刷新时不能开免打扰") }
+    }
+
     // MARK: 只有自己运行的脚本能用
 
     func testOutsidersCannotUseIt() async throws {
-        for arguments in [["send", "x"], ["ask", "x"], ["ai", "x"], ["remind", "10m", "x"], ["commands"]] {
+        for arguments in [["send", "x"], ["ask", "x"], ["ai", "x"], ["remind", "10m", "x"], ["commands"], ["mute"], ["unmute"]] {
             let result = try await outside(arguments)
             XCTAssertNotEqual(result.exitCode, 0, arguments[0])
         }

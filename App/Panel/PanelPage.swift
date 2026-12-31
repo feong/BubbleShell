@@ -74,7 +74,7 @@ private struct PanelCardView: View {
         VStack(alignment: .leading, spacing: 12) {
             CardHeader(title: script, card: card.card)
             if let content = card.card {
-                CardContent(card: content)
+                CardContent(card: content).equatable()
             } else if card.problem == nil {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 60)
             }

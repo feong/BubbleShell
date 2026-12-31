@@ -36,6 +36,7 @@ public final class BubbleCore: Sendable {
     public let panel: PanelCenter
     public let scheduler: Scheduler
     public let reminders: ReminderStore
+    public let quiet: QuietMode
     public let messages: MessageCenter
     public let tools: ToolService
     private let source: GatedMessageSource
@@ -71,13 +72,14 @@ public final class BubbleCore: Sendable {
         history = HistoryStore(file: dependencies.historyFile)
         questions = QuestionCenter(file: paths.questionsFile)
         source = GatedMessageSource(dependencies.source, isOpen: settings.messaging.isReceiving)
+        quiet = QuietMode(file: paths.quietFile)
         messenger = Messenger(
             gateway: MessageGateway(sender: dependencies.sender, source: source, confirmationTimeout: dependencies.confirmationTimeout),
-            settings: settings
+            settings: settings, quiet: quiet
         )
         let runs = RunCenter(
             settings: settings, library: library, runner: dependencies.runner, history: history, questions: questions,
-            messenger: messenger, environment: ShellEnvironment(runner: dependencies.runner), paths: paths
+            messenger: messenger, quiet: quiet, environment: ShellEnvironment(runner: dependencies.runner), paths: paths
         )
         self.runs = runs
         panel = PanelCenter(run: { await runs.runForPanel($0) }, changed: { await runs.recordPanelChange(of: $0, $1) })
@@ -88,8 +90,8 @@ public final class BubbleCore: Sendable {
             library: library, history: history, cursorFile: paths.cursorFile
         )
         tools = ToolService(
-            settings: settings, runs: runs, messages: messages, messenger: messenger, reminders: reminders,
-            history: history, makeLLM: dependencies.makeLLM
+            settings: settings, library: library, runs: runs, messages: messages, messenger: messenger, reminders: reminders,
+            quiet: quiet, history: history, makeLLM: dependencies.makeLLM
         )
         state = State(settings: settings)
     }
@@ -134,12 +136,23 @@ public final class BubbleCore: Sendable {
 
     // MARK: 到点的事
 
-    /// 运行到点的定时，发到点的提醒。返回启动的任务，测试时用来等它们结束。
+    /// 运行到点的定时，发到点的提醒，结束到点的免打扰。返回启动的任务，测试时用来等它们结束。
     @discardableResult
     public func runDue(now: Date = Date()) async -> [Task<Void, Never>] {
+        let ended = await quiet.collectEnded(now: now).map { summary in [Task { await self.tell(summary) }] } ?? []
         let due = await scheduler.collectDue(now: now).map { due in Task { await self.run(due) } }
         let reminders = await reminders.collectDue(now: now).map { reminder in Task { await self.deliver(reminder, now: now) } }
-        return due + reminders
+        return ended + due + reminders
+    }
+
+    /// 在 Mac 上结束免打扰，期间没发的也汇总成一条发给你。script 为 nil 时全部结束。
+    public func unmute(_ script: String?) async {
+        if let summary = await quiet.unmute(script) { await tell(summary) }
+    }
+
+    private func tell(_ summary: QuietSummary) async {
+        guard let problem = await messenger.tell(summary)?.problem else { return }
+        await history.log(.error, "免打扰的汇总没发出去：\(summary.text)。\(problem)")
     }
 
     /// 现在就跑一次，不影响原来的安排。
@@ -152,24 +165,22 @@ public final class BubbleCore: Sendable {
         let options = settings[script: due.script]
         if due.wasMissed {
             let reason = "原定 \(ScheduleParser.format(due.planned))，当时 Mac 在睡眠或者 BubbleShell 没开，错过了。"
-            await history.begin(
+            let run = await history.begin(
                 due.script, origin: .schedule, arguments: due.schedule.arguments.joined(separator: " "), outcome: .stopped, output: reason
             )
-            if options.report != .never { await tellOwner("“\(due.script)”没有运行。\(reason)", settings) }
+            if options.report != .never { await tellOwner("“\(due.script)”没有运行。\(reason)", settings, about: due.script, isFailure: true, in: run) }
             return
         }
         let report = await runs.run(.init(script: due.script, arguments: due.schedule.arguments, origin: .schedule))
         guard options.report == .always || (options.report == .failures && report.outcome != .success), !report.isKnownOnPhone else { return }
         let text = report.messageText.isEmpty ? "完成，没有输出。" : report.messageText
-        await tellOwner("“\(due.script)”\n\(text)", settings, in: report.run)
+        await tellOwner("“\(due.script)”\n\(text)", settings, about: report.script, isFailure: report.outcome != .success, in: report.run)
     }
 
-    private func tellOwner(_ text: String, _ settings: AppSettings, in run: Int64? = nil) async {
+    private func tellOwner(_ text: String, _ settings: AppSettings, about script: String, isFailure: Bool, in run: Int64?) async {
         guard let owner = settings.owner else { return }
-        let receipt = await messenger.reply(text, to: owner.handle)
-        if let run {
-            await history.note(.sent, text, person: owner.name, in: run, problem: receipt.status == .failed ? receipt.detail : nil)
-        }
+        let receipt = await messenger.reply(text, to: owner.handle, because: .unprompted(script: script, isFailure: isFailure))
+        if let run { await history.note(sent: text, receipt, person: owner.name, in: run) }
     }
 
     private func deliver(_ reminder: Reminder, now: Date) async {
@@ -177,7 +188,8 @@ public final class BubbleCore: Sendable {
         guard let person = await state.settings.contact(for: reminder.handle) else { return }
         let isLate = now.timeIntervalSince(reminder.date) > 300
         let text = isLate ? "提醒（原定 \(ScheduleParser.format(reminder.date))）：\(reminder.text)" : "提醒：\(reminder.text)"
-        let receipt = await messenger.send(text, to: person.handle)
-        if receipt.status == .failed { await history.log(.error, "提醒没发出去：\(reminder.text)。\(receipt.detail ?? "")", person: person.name) }
+        // 提醒是自己定的，免打扰时也发。
+        let receipt = await messenger.send(text, to: person.handle, because: .expected)
+        if let problem = receipt.problem { await history.log(.error, "提醒没发出去：\(reminder.text)。\(problem)", person: person.name) }
     }
 }

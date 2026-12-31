@@ -45,7 +45,7 @@ public struct ScheduleParseError: LocalizedError, Equatable {
 public enum ScheduleParser {
     public static let minimumInterval = 60
 
-    /// 解析 30s、10m、2h、1d、1h30m，以及"10分钟""2小时"这样的写法，返回秒数。
+    /// 解析 30s、10m、2h、1d、1h30m，以及"10分钟""两小时""半小时"这样的写法，返回秒数。
     public static func duration(_ text: String) -> Int? {
         let units: [(names: [String], seconds: Int)] = [
             (["seconds", "second", "sec", "s", "秒钟", "秒"], 1),
@@ -53,7 +53,7 @@ public enum ScheduleParser {
             (["hours", "hour", "hrs", "hr", "h", "个小时", "小时", "时"], 3600),
             (["days", "day", "d", "天", "日"], 86400)
         ]
-        var rest = Substring(text.lowercased().filter { !$0.isWhitespace })
+        var rest = Substring(arabic(text.lowercased().filter { !$0.isWhitespace }))
         guard !rest.isEmpty else { return nil }
         var total = 0
         while !rest.isEmpty {
@@ -69,6 +69,36 @@ public enum ScheduleParser {
             rest = rest.dropFirst(unit.name.count)
         }
         return total > 0 ? total : nil
+    }
+
+    /// 把"两小时""三十分钟""一个半小时"里的汉字换成数字，只认到九十九。
+    private static func arabic(_ text: String) -> String {
+        var text = text
+        for (words, plain) in [("个半小时", "小时30分钟"), ("半个小时", "30分钟"), ("半小时", "30分钟"), ("半天", "12小时")] {
+            text = text.replacingOccurrences(of: words, with: plain)
+        }
+        let values: [Character: Int] = ["一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9]
+        var result = ""
+        var rest = Substring(text)
+        while let first = rest.first {
+            guard values[first] != nil || first == "十" else {
+                result.append(first)
+                rest = rest.dropFirst()
+                continue
+            }
+            var number = values[first] ?? 1
+            if first != "十" { rest = rest.dropFirst() }
+            if rest.first == "十" {
+                rest = rest.dropFirst()
+                number *= 10
+                if let last = rest.first.flatMap({ values[$0] }) {
+                    number += last
+                    rest = rest.dropFirst()
+                }
+            }
+            result += String(number)
+        }
+        return result
     }
 
     /// 从一句话开头取出时间点，返回时间和剩下的内容。

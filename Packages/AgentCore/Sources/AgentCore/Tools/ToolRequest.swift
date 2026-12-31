@@ -12,6 +12,11 @@ public struct ToolRequest: Codable, Equatable, Sendable {
         case listReminders
         case cancelReminder(Int)
         case commands
+        /// 多久、哪个脚本，一句话写在一起。
+        case mute(String)
+        case unmute(String)
+        case listQuiet
+        case checkQuiet
     }
 
     public enum AnswerType: String, Codable, Sendable { case text, number, yesNo }

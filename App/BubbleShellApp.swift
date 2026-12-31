@@ -113,6 +113,11 @@ private struct MenuBarContent: View {
         if !model.questions.isEmpty {
             Button("回答 \(model.questions.count) 个问题…") { QuestionWindow.shared.show() }
         }
+        if model.quiet.isOff {
+            Menu("免打扰") { QuietChoices(script: nil) }.disabled(model.settings.owner == nil)
+        } else {
+            Button(model.quiet.all.map { "结束免打扰（\($0.ending)）" } ?? "结束 \(model.quiet.scripts.count) 个脚本的免打扰") { model.unmute(nil) }
+        }
         ForEach(model.active) { run in
             Button("停止“\(run.script)”") { model.stop(run.script) }
         }

@@ -27,6 +27,10 @@ final class MessageRouterTests: XCTestCase {
         XCTAssertEqual(match("备份了没有"), "聊天.sh||备份了没有")
         XCTAssertEqual(match("今天天气怎么样，空气好吗"), "天气.sh||今天天气怎么样，空气好吗")
         XCTAssertEqual(match("你好"), "聊天.sh||你好")
+        // 后面直接跟着时间，没空格也认；别的话不认。
+        XCTAssertEqual(match("备份2小时"), "备份.sh|备份|2小时")
+        XCTAssertEqual(match("/备份18：30 照片"), "备份.sh|备份|18:30 照片")
+        XCTAssertEqual(match("备份3天前的吗"), "聊天.sh||备份3天前的吗")
         // 斜杠开头写错了，不能当成聊天。
         XCTAssertNil(match("/备分"))
         all["聊天.sh"]?.isEnabled = false
@@ -123,7 +127,7 @@ final class MessageCenterTests: XCTestCase {
         let after = await harness.runner.requests
         XCTAssertTrue(after.isEmpty)
         // 不收消息时照样能发，只是没法确认送达。
-        let receipt = await harness.core.messenger.send("x", to: Harness.owner.handle)
+        let receipt = await harness.core.messenger.send("x", to: Harness.owner.handle, because: .expected)
         XCTAssertEqual(receipt.status, .unconfirmed)
     }
 

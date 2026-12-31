@@ -65,12 +65,13 @@ public struct RunRecord: Identifiable, Equatable, Sendable {
 /// 一次运行期间和人的来往。
 public struct RunMessage: Identifiable, Equatable, Sendable {
     public enum Direction: String, Sendable {
-        case received, sent, question, answer
+        case received, sent, muted, question, answer
 
         public var title: String {
             switch self {
             case .received: return "收到"
             case .sent: return "发出"
+            case .muted: return "免打扰，没有发"
             case .question: return "提问"
             case .answer: return "回答"
             }

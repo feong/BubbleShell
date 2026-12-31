@@ -30,6 +30,16 @@ public struct MessageRouter: Sendable {
                 return Match(script: name, command: word, text: rest)
             }
         }
+        // 指令名后面直接跟着时间，中间没空格，例如"免打扰2小时"。
+        for (name, trigger) in candidates where trigger.kind == .command {
+            for word in trigger.words {
+                let plain = normalize(word)
+                guard !plain.isEmpty, normalize(first).hasPrefix(plain) else { continue }
+                let tail = String(normalize(first).dropFirst(plain.count))
+                guard ScheduleParser.duration(tail) != nil || ScheduleParser.time(tail) != nil else { continue }
+                return Match(script: name, command: word, text: rest.isEmpty ? tail : "\(tail) \(rest)")
+            }
+        }
         // 斜杠开头却没对上的，多半是写错了指令，不拿去当普通消息。
         guard !isCommand else { return nil }
 
