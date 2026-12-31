@@ -1,70 +1,121 @@
 # BubbleShell
 
-Mac 上的脚本管理器。写好的脚本放进来，定时运行、画成面板上的卡片、看每次运行的历史；还能让脚本收发 iMessage，用 iPhone 遥控这台 Mac。
+Mac 上的脚本管理器。脚本放进来，就能定时运行、画成面板上的卡片、在界面上改设置，还能用 iPhone 发 iMessage 运行它们、收结果。
 
-原生 app，用 SwiftUI 写成。需要 macOS 14 或更新版本，没有第三方依赖。
+原生 SwiftUI app，免费开源，没有第三方依赖。需要 macOS 14 或更新版本，Apple 芯片和 Intel 都可以。
 
-![面板：几个脚本画出来的卡片](docs/images/panel.png)
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-dark.webp">
+  <img src="docs/images/panel-light.webp" alt="面板：几个脚本画出来的卡片">
+</picture></p>
 
 ## 能做什么
 
-- **管理脚本**：Shell、Python、Ruby、JavaScript、AppleScript 都行。在 app 里新建、编辑、试运行，有语法高亮，边写边看结果。
-- **画成卡片**：脚本输出一段 JSON，就能画出大数字、进度条、仪表盘、折线图、柱状图、饼图、表格和状态，自动刷新。
-- **在界面上改设置**：脚本开头写一行 `# @setting KEEP number 保留几份？ default=7`，页面上就多一个能填的地方。间隔、文件夹、开关、密钥都行，不用再改代码；定时的间隔可以跟着设置走，几个脚本也能共用一份。
-- **自动运行**：定时，或者收到 iMessage 时。运行前可以先问你，缺参数会提问。
-- **免打扰**：从 iPhone 发"免打扰 2小时"，脚本就先不主动找你，恢复时只发一条汇总。你发的指令照常回复。
-- **看对话**：和每个人来往的消息都列出来，像"信息"那样左右两边的气泡，中间是运行过的脚本，点开能看输出。
-- **看历史**：每个脚本什么时候运行过、怎么触发的、输出了什么。
-- **让 AI 来写**：Claude Code、Cursor 这类工具接上内置的 MCP，就能直接写、改、试运行这里的脚本。
-- **脚本里能用的命令**：`bubble send` 发 iMessage，`bubble ask` 提问并等回答，`bubble ai` 问大模型。用什么语言写的脚本都能用。
-- **配合系统的"快捷指令"**：快捷指令能运行这里的脚本并拿到输出，更多触发条件交给它。
-- **局域网接口**：其他设备和应用可以通过 HTTP 接口给你发 iMessage。
+- **放什么脚本都行**：Shell、Python、Ruby、JavaScript、AppleScript。在 app 里新建、编辑、试运行，每次运行的输出都留着。
+- **画成卡片**：脚本打印一段 JSON，面板上就画出数字、进度、图表和表格，自动刷新。
+- **在界面上改设置**：间隔、文件夹、开关、密钥写成设置项，以后不用再改代码。
+- **自动运行**：定时，或者收到 iMessage 时。缺什么会问你，不想被打扰时可以先都不发。
+- **用 iPhone 遥控**：发一条 iMessage 就能运行脚本，结果发回来。
+- **让 AI 来写**：Claude Code、Cursor 这类工具接上内置的 MCP，就能直接写和试运行这里的脚本。
 
-![脚本页：左边是列表，右边是设置、定时和触发方式](docs/images/script-light.webp)
-
-![编辑器：左边写，右边看试运行的结果](docs/images/editor.png)
-
-![对话页：左边是人，右边是来往的消息和运行过的脚本](docs/images/chat.png)
-
-## 下载安装
+## 安装
 
 1. 到 [Releases](https://github.com/feong/BubbleShell/releases) 页下载最新的 `BubbleShell.dmg`，双击打开，把 BubbleShell 拖到旁边的"应用程序"上。
-2. 从"应用程序"里打开它。第一次会被系统拦下，点"完成"。
-3. 到 系统设置 > 隐私与安全性，在页面下方找到 BubbleShell，点"仍要打开"，输入密码确认。以后就能正常打开了。
+2. 从"应用程序"里打开它。**第一次会被系统拦下**，点"完成"，不要点"移到废纸篓"。
+3. 到 系统设置 > 隐私与安全性，在页面下方找到 BubbleShell，点"仍要打开"，输入密码。以后就能正常打开了。
 
-被拦下，是因为这个 app 没有苹果的签名和公证，系统认不出是谁做的，不是文件坏了。它由 GitHub 的机器用这个仓库的代码编译，过程公开；不放心的话可以[自己编译](#自己编译)。
+被拦下是因为它没有苹果的签名和公证，不是文件坏了。安装包由 GitHub 的机器用这个仓库的代码编译，过程公开，也可以[自己编译](docs/安装.md#自己编译)。
 
-不用 iMessage 的话，到这里就装好了，不需要给任何权限。给权限的步骤见 [安装说明](docs/安装.md#给权限)。
+不用 iMessage 的话，到这里就装好了，不需要给任何权限。更新时下载新版再拖一次，设置、脚本和历史都会保留，见[安装说明](docs/安装.md#更新)。
 
-**更新**：下载新版，再拖一次，选"替换"。设置、脚本和历史都会保留。给过的权限要重新给一次，因为没有固定的签名，系统会把每个新版本当成另一个 app。打开新版后，app 里的"授权引导"会带着做。
+## 照着做
 
-## 自己编译
+### 画一张卡片
 
-需要一台装了 Xcode 16 或更新版本的 Mac，没有别的依赖，也不需要开发者账号：
+在"面板"右上角的加号里选"新建画卡片的脚本"。脚本只管把数据打印成 JSON，用什么语言写都行：
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/usage-cards-dark.webp">
+  <img src="docs/images/usage-cards-light.webp" alt="左边是脚本打印的 JSON，右边是画出来的卡片">
+</picture></p>
+
+能画的有这些，格式见[画卡片](docs/卡片.md)：
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/usage-parts-dark.webp">
+  <img src="docs/images/usage-parts-light.webp" alt="九种组件：文字、大数字、进度条、仪表盘、折线图、柱状图、饼图、表格、图标和状态">
+</picture></p>
+
+### 每隔一段时间提醒我喝水
+
+点"脚本"右上角的加号，新建一个脚本：
 
 ```bash
-git clone https://github.com/feong/BubbleShell.git
-cd BubbleShell
-./scripts/build.sh
-open dist/BubbleShell.app
+#!/bin/bash
+# 隔一段时间提醒我喝水
+# @setting EVERY duration 隔多久提醒？ default=60m
+# @setting TEXT text 提醒说什么？ default=该喝水了
+bubble send "$TEXT"
 ```
 
-自己编译的不会被系统拦下。也可以用 Xcode 打开 `BubbleShell.xcodeproj` 直接运行。更多见 [安装说明](docs/安装.md#自己编译)。
+保存以后点"添加定时"，选"每隔一段时间"，跟着"隔多久提醒？"。以后想改成 90 分钟，在页面上改个数字就行。这个脚本是自带的，加号旁边的箭头里就有。
 
-## 开始使用
+`bubble send` 会用 Mac 上的"信息"发到你的 iPhone，先在 设置 > iMessage 里把你的地址加进白名单。
 
-**先看面板。** 打开 app，点几张自带的卡片：磁盘、CPU、内存。想自己画，点加号 > 新建画卡片的脚本。
+`@setting` 就是设置项。写几行声明，页面上就多出对应的控件，脚本里按名字用：
 
-**再放一个自己的脚本。** 点"脚本"，再点加号。打开"添加定时"，就会按时运行。
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/usage-settings-dark.webp">
+  <img src="docs/images/usage-settings-light.webp" alt="左边是脚本里的声明，右边是页面上的设置，一一对应">
+</picture></p>
 
-**用 iPhone 遥控。**
+真的填起来是这样，定时、触发方式和历史也都在这一页：
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/script-dark.webp">
+  <img src="docs/images/script-light.webp" alt="脚本页：左边是列表，右边是设置和定时">
+</picture></p>
+
+### 用 iPhone 遥控
 
 1. 在 Mac 的"信息"里登录另一个 Apple 账号，不要和 iPhone 用同一个。
 2. 在 BubbleShell 的 设置 > iMessage 里打开"收 iMessage"，跟着引导给两项权限。
 3. 把你 iPhone 的 iMessage 地址加进白名单。
-4. 用 iPhone 给 Mac 的账号发"帮助"。
+4. 用 iPhone 给 Mac 的账号发"帮助"，它会列出能用的指令：状态、进程、提醒、免打扰等。
 
-自带的指令有状态、进程、提醒、免打扰、恢复、帮助、聊天和命令，它们都是普通脚本，可以看、改、停用。给自己的脚本加上"收到 iMessage 时运行"，就多了一个指令。
+给自己的脚本打开"收到 iMessage 时运行"，就多了一个指令。来往的消息和运行过的脚本都在"对话"里：
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">
+  <img src="docs/images/chat-light.webp" alt="对话页：左边是人，右边是来往的消息和运行过的脚本">
+</picture></p>
+
+### 让 AI 写脚本
+
+在 设置 > MCP 里打开开关，把那一行贴进终端，Claude Code 就接上了：
+
+```bash
+claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Contents/MacOS/BubbleShell mcp
+```
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mcp-dark.webp">
+  <img src="docs/images/mcp-light.webp" width="560" alt="设置里的 MCP 一页：开关和要拷贝的那一行">
+</picture></p>
+
+然后直接说要什么，例如"写一个脚本，把每天的天气画成卡片"。它会写好、试运行、放进列表，每次改动都能换回来。Cursor 等其他工具见[让 AI 写脚本](docs/MCP.md)。
+
+## 脚本里能用的命令
+
+| 命令 | 做什么 |
+| --- | --- |
+| `bubble send "备份完成"` | 发 iMessage 给自己，或者白名单里的人 |
+| `bubble ask "备份哪个？" 文稿 照片` | 提问，在 Mac 或 iPhone 上回答，回答打印出来 |
+| `bubble ai "总结一下" < 日志.txt` | 问大模型，用你自己填的服务 |
+| `bubble remind 10m 关火` | 到时候发一条提醒 |
+| `bubble mute 2小时` | 免打扰，结束时汇总成一条 |
+
+反过来，系统的"快捷指令"、终端和别的程序也能运行这里的脚本，局域网里的设备可以通过接口给你发消息。
 
 ## 文档
 
@@ -72,32 +123,18 @@ open dist/BubbleShell.app
 - [画卡片](docs/卡片.md)：JSON 格式和全部组件
 - [让 AI 写脚本](docs/MCP.md)：接上 Claude Code 等工具
 - [和快捷指令一起用](docs/快捷指令.md)
-- [安装说明](docs/安装.md)
+- [安装说明](docs/安装.md)：给权限、更新、自己编译
 - [局域网接口](docs/接口.md)
 - [原理和限制](docs/原理和限制.md)
-- [安全说明](SECURITY.md)
+- [更新记录](CHANGELOG.md)
 
 ## 安全
 
-脚本以你的身份运行，能做你能做的任何事，只放你信得过的脚本。打开收 iMessage 之前，请先读 [安全说明](SECURITY.md)。要点：
+脚本以你的身份运行，能做你能做的任何事，只放你信得过的脚本。打开收 iMessage 之前，请先读[安全说明](SECURITY.md)。要点：
 
-- 只认白名单里的 iMessage 地址，必须完全一致。陌生人、短信、群聊一律不处理也不回应。
-- 每个脚本单独选给谁用。能执行任意命令的那个自带脚本默认停用，也没有给任何人。
-- 脚本、触发方式和权限只能在 Mac 上改，不能从 iPhone 上改。
-- 消息内容和参数都当作数据传给脚本，不会拼进命令行。
-- 脚本的密钥只存在钥匙串里，要用时才交给那一个脚本，历史和消息里会遮住。
-- 局域网接口默认关闭，只能发消息，不能运行脚本。
-- 给 AI 工具用的 MCP 默认关闭，不经过网络，碰不到联系人、消息和密钥。
-
-## 目录
-
-```
-App/                  界面（SwiftUI）
-Packages/AgentCore/   全部逻辑和测试，Examples 里是自带的脚本
-Config/               Info.plist 和权限声明
-scripts/              编译和检查用的脚本
-docs/                 文档
-```
+- 只认白名单里的 iMessage 地址，每个脚本单独选给谁用。陌生人、短信、群聊一律不处理。
+- 脚本、触发方式和权限只能在 Mac 上改。能执行任意命令的那个自带脚本默认停用。
+- 收 iMessage、MCP 和局域网接口都默认关闭。脚本的密钥只存在钥匙串里。
 
 ## 许可证
 
