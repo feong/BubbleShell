@@ -1,7 +1,7 @@
 name: 发布新版本
 
 # 在 Actions 页点"Run workflow"运行，由仓库的主人决定什么时候发布。
-# 不重新编译，直接用"编译和测试"已经检查通过的那一份成品。
+# 不重新编译，直接用"编译和测试"已经检查通过的那一份成品，先在 Apple 芯片上完整检查一遍，通过了才发布。
 on:
   workflow_dispatch:
 
@@ -12,16 +12,19 @@ concurrency:
   group: release
 
 jobs:
-  release:
-    name: 发布到 Releases
+  prepare:
+    name: 找到要发布的成品
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
-      contents: write
+      contents: read
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      run: ${{ steps.build.outputs.run }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -29,6 +32,7 @@ jobs:
           persist-credentials: false
 
       - name: 确定版本号
+        id: version
         run: |
           VERSION="$(sed -nE 's/.*MARKETING_VERSION = ([0-9.]+);.*/\1/p' BubbleShell.xcodeproj/project.pbxproj | sort -u)"
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::工程里的版本号不对：$VERSION"; exit 1; }
@@ -36,9 +40,10 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             echo "::error::v$VERSION 已经发布过了，请先改版本号"; exit 1
           fi
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: 取回检查通过的成品
+      - name: 找检查通过的成品
+        id: build
         run: |
           RUN=""
           for SHA in $(git rev-list -n 40 HEAD); do
@@ -53,9 +58,70 @@ jobs:
           done
           [ -n "$RUN" ] || { echo "::error::没有找到检查通过的成品"; exit 1; }
           echo "用的是第 $RUN 次运行的成品"
-          gh run download "$RUN" --name BubbleShell --dir dist
-          cd dist && sha256sum BubbleShell.dmg | tee BubbleShell.dmg.sha256
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
 
+  # 机器不够时可能要等。等了 15 分钟还没有机器，GitHub 会取消，再点一次发布就行。
+  check:
+    name: 在 Apple 芯片上完整检查
+    needs: prepare
+    runs-on: macos-26
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    env:
+      APP: /Applications/BubbleShell.app
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 取回成品
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "${{ needs.prepare.outputs.run }}" --name BubbleShell --dir dist
+
+      - name: 单元测试
+        run: swift test --package-path Packages/AgentCore
+
+      - name: 从安装包装一次
+        run: ./scripts/install-test.sh
+
+      - name: 启动 app 检查一遍
+        run: ./scripts/smoke-test.sh
+
+      - name: 没放进“应用程序”时的提醒
+        run: ./scripts/location-test.sh "$RUNNER_TEMP/screenshots"
+
+      - name: 走一遍主要的操作
+        run: ./scripts/screenshots.sh "$RUNNER_TEMP/screenshots"
+
+      - name: 走一遍授权引导
+        run: ./scripts/guide-test.sh "$RUNNER_TEMP/screenshots"
+
+      - name: 用假消息检查接收
+        run: ./scripts/receive-test.sh
+
+  release:
+    name: 发布到 Releases
+    needs: [prepare, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 取回检查通过的成品
+        run: |
+          gh run download "${{ needs.prepare.outputs.run }}" --name BubbleShell --dir dist
+          cd dist && sha256sum BubbleShell.dmg | tee BubbleShell.dmg.sha256
       - name: 发布
         run: |
           awk -v heading="## $VERSION" '$0 == heading {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md

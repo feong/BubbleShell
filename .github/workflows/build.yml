@@ -15,10 +15,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Apple 芯片的机器有时要排很久的队，所以这种机器上的事都放在 build 一个任务里。
+# 平时只用 Intel 的机器，基本不用排队。Apple 芯片的机器常常排不到，留到发布前完整检查一次，见 release.yml。
 jobs:
   test:
-    name: 单元测试（macOS 15，Intel）
+    name: 单元测试（macOS 15）
     runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
@@ -26,9 +26,9 @@ jobs:
       - run: swift test --package-path Packages/AgentCore
 
   build:
-    name: 测试、编译和启动（macOS 26，Apple 芯片）
-    runs-on: macos-26
-    timeout-minutes: 30
+    name: 编译和做安装包（macOS 26）
+    runs-on: macos-26-intel
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
 
@@ -37,10 +37,16 @@ jobs:
           sw_vers
           xcodebuild -version
 
-      - name: 单元测试
-        run: swift test --package-path Packages/AgentCore
-
+      # 正常要 3 到 7 分钟。这种机器偶尔会卡住不动，超时就重来一次。
       - name: 编译 app
+        id: compile
+        continue-on-error: true
+        timeout-minutes: 11
+        run: ./scripts/build.sh
+
+      - name: 没成功的话再编译一次
+        if: steps.compile.outcome != 'success'
+        timeout-minutes: 11
         run: ./scripts/build.sh
 
       - name: 做安装包
@@ -60,12 +66,9 @@ jobs:
       - name: 启动 app 检查一遍
         run: APP=/Applications/BubbleShell.app ./scripts/smoke-test.sh
 
-      - name: 用假消息检查接收
-        run: APP=/Applications/BubbleShell.app ./scripts/receive-test.sh
-
-  # 把同一份成品拿到旧一版的系统和 Intel 机器上再检查一遍。
-  launch-intel:
-    name: 启动（macOS 15，Intel）
+  # 把同一份成品拿到旧一版的系统上再检查一遍。
+  launch:
+    name: 安装和启动（macOS 15）
     needs: build
     runs-on: macos-15-intel
     timeout-minutes: 15
