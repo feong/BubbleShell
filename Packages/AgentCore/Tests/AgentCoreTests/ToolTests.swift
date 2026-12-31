@@ -262,6 +262,12 @@ final class ToolTests: XCTestCase {
         XCTAssertTrue(missing.errorOutput.contains("缺少参数“n”"))
         let unknown = try await outside(["run", "没有"])
         XCTAssertEqual(unknown.exitCode, ExternalResult.couldNotRun)
+        var settings = Harness.settings
+        settings[script: "b.sh"].isEnabled = false
+        await harness.core.update(settings)
+        let disabled = try await outside(["run", "b", "1"])
+        XCTAssertEqual(disabled.exitCode, ExternalResult.couldNotRun)
+        XCTAssertTrue(disabled.errorOutput.contains("已经停用"))
         let list = try await outside(["scripts"])
         XCTAssertEqual(list.output, "a.sh\nb.sh\n")
         let mode = try FileManager.default.attributesOfItem(atPath: harness.paths.socketFile.path)[.posixPermissions] as? NSNumber

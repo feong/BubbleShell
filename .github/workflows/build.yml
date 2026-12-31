@@ -3,8 +3,8 @@ name: 编译和测试
 on:
   push:
     branches: [main]
-    # 只改说明不用重新编译。
-    paths-ignore: ["**.md", "docs/**"]
+    # 只改说明不用重新编译，打包进 app 的这两篇除外。
+    paths: ["**", "!**.md", "!docs/**", "docs/脚本.md", "docs/卡片.md"]
   pull_request:
   workflow_dispatch:
 
@@ -43,18 +43,25 @@ jobs:
       - name: 编译 app
         run: ./scripts/build.sh
 
+      - name: 做安装包
+        run: ./scripts/dmg.sh
+
       - name: 保存成品
         uses: actions/upload-artifact@v7
         with:
           name: BubbleShell
-          path: dist/BubbleShell.zip
+          path: dist/BubbleShell.dmg
           if-no-files-found: error
 
+      # 后面检查的都是从安装包里装出来的那一份。
+      - name: 从安装包装一次
+        run: ./scripts/install-test.sh
+
       - name: 启动 app 检查一遍
-        run: ./scripts/smoke-test.sh
+        run: APP=/Applications/BubbleShell.app ./scripts/smoke-test.sh
 
       - name: 用假消息检查接收
-        run: ./scripts/receive-test.sh
+        run: APP=/Applications/BubbleShell.app ./scripts/receive-test.sh
 
   # 把同一份成品拿到旧一版的系统和 Intel 机器上再检查一遍。
   launch-intel:
@@ -71,12 +78,13 @@ jobs:
       - name: 取回这次编译的成品
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download "$GITHUB_RUN_ID" --name BubbleShell --dir dist
-          ditto -x -k dist/BubbleShell.zip dist
+        run: gh run download "$GITHUB_RUN_ID" --name BubbleShell --dir dist
+
+      - name: 从安装包装一次
+        run: ./scripts/install-test.sh
 
       - name: 启动 app 检查一遍
-        run: ./scripts/smoke-test.sh
+        run: APP=/Applications/BubbleShell.app ./scripts/smoke-test.sh
 
       - name: 用假消息检查接收
         run: ./scripts/receive-test.sh

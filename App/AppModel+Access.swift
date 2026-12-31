@@ -13,7 +13,7 @@ extension AppModel {
         return false
     }
 
-    var shouldMoveApp: Bool { AccessGuidance.shouldMoveToApplications(Bundle.main.bundlePath) }
+    var shouldMoveApp: Bool { AppIdentity.location != .settled }
 
     /// 收消息用不用得上：打开了才需要读"信息"的消息库。
     var needsReading: Bool { settings.messaging.isReceiving }

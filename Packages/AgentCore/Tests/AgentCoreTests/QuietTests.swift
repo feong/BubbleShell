@@ -40,7 +40,7 @@ final class QuietModeTests: XCTestCase {
         let late = await quiet.hold("a.sh", isFailure: false, now: now.addingTimeInterval(60))
         XCTAssertFalse(late)
         let summary = await quiet.collectEnded(now: now.addingTimeInterval(60))
-        XCTAssertEqual(summary?.text, "“a.sh”的免打扰结束了。期间有 1 条没发，其中 1 条失败：\na.sh：1 条，其中 1 条失败\n全文在 Mac 上 BubbleShell 的历史里。")
+        XCTAssertEqual(summary?.text, "“a.sh”的免打扰结束了。期间有 1 条没发，其中 1 条失败：\na.sh：1 条，其中 1 条失败\n全文在 Mac 上 BubbleShell 的“对话”里。")
         let again = await quiet.collectEnded(now: now.addingTimeInterval(61))
         XCTAssertNil(again)
         // 什么都没拦下，到点时不用说。

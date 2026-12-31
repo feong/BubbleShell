@@ -1,7 +1,7 @@
 import AgentCore
 import SwiftUI
 
-enum SettingsTab: String, Hashable { case general, access, messaging, llm, api }
+enum SettingsTab: String, Hashable { case general, access, messaging, llm, agent, api }
 
 /// 设置窗口，用系统标准的样子：上面一排图标，下面是内容。
 struct SettingsWindow: View {
@@ -13,13 +13,14 @@ struct SettingsWindow: View {
             AccessTab().tabItem { Label("权限", systemImage: "lock.shield") }.tag(SettingsTab.access)
             MessagingTab().tabItem { Label("iMessage", systemImage: "message") }.tag(SettingsTab.messaging)
             LLMTab().tabItem { Label("大模型", systemImage: "sparkles") }.tag(SettingsTab.llm)
+            AgentTab().tabItem { Label("MCP", systemImage: "wand.and.stars") }.tag(SettingsTab.agent)
             APITab().tabItem { Label("接口", systemImage: "network") }.tag(SettingsTab.api)
         }
         .frame(width: 640, height: 580)
     }
 }
 
-/// 不属于某次运行的记录：被拦下的消息、接口调用、出错。
+/// 不属于哪个对话的记录：被拦下的消息、接口调用。
 struct EventList: View {
     let kinds: [AppEvent.Kind]
     let empty: String
@@ -87,16 +88,12 @@ private struct GeneralTab: View {
             } footer: {
                 Text("历史只存在这台 Mac 上，包括消息内容和脚本的输出。总大小超过 200 MB 时，从最旧的开始删。").note()
             }
-
-            Section("出过的问题") {
-                EventList(kinds: [.error], empty: "没有。")
-            }
         }
         .formStyle(.grouped)
         .confirmationDialog("清空全部历史？", isPresented: $isConfirmingClear) {
             Button("清空", role: .destructive) { Task { await model.history.clear() } }
         } message: {
-            Text("所有脚本的运行记录和消息都会删掉，不能恢复。脚本和设置不受影响。")
+            Text("所有脚本的运行记录和对话都会删掉，不能恢复。脚本和设置不受影响。")
         }
     }
 }

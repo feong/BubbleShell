@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 OUT="${1:?请给出输出目录}"
-APP="$PWD/dist/BubbleShell.app"
+APP="${APP:-$PWD/dist/BubbleShell.app}"
 WORK="$(mktemp -d)"
 DB="$WORK/chat.db"
 mkdir -p "$OUT"

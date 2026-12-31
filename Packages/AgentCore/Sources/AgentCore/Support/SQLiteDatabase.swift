@@ -15,6 +15,7 @@ enum SQLiteValue {
 
     init(_ text: String?) { self = text.map(SQLiteValue.text) ?? .null }
     init(_ number: Double?) { self = number.map(SQLiteValue.real) ?? .null }
+    init(_ number: Int64?) { self = number.map(SQLiteValue.integer) ?? .null }
 }
 
 /// 查询结果里的一行，只在读取它的闭包里有效。列从 0 数起。
@@ -22,6 +23,8 @@ struct SQLiteRow {
     fileprivate let statement: OpaquePointer
 
     func integer(_ column: Int32) -> Int64 { sqlite3_column_int64(statement, column) }
+
+    func optionalInteger(_ column: Int32) -> Int64? { sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : integer(column) }
 
     func real(_ column: Int32) -> Double? {
         sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : sqlite3_column_double(statement, column)

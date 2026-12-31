@@ -28,7 +28,7 @@ public struct ScriptDocument: Equatable, Sendable {
     public let url: URL
     /// 最近一次读到或存下的内容，换行统一成 \n。
     public private(set) var savedText: String
-    private var savedData: Data
+    private(set) var savedData: Data
     private let encoding: String.Encoding
     private let hasByteOrderMark: Bool
     private let usesCRLF: Bool

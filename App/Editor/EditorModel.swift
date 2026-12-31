@@ -105,11 +105,20 @@ final class EditorModel: ObservableObject {
             return
         }
         hasConflict = false
-        guard let textView, let storage = textView.textStorage else { return }
+        replace(with: document.savedText)
+    }
+
+    /// 换成别的内容，不保存。
+    func replace(with new: String) {
+        guard let textView, let storage = textView.textStorage else {
+            // 窗口还没画出来，画的时候就是新的。
+            textChanged(to: new)
+            return
+        }
         // 走正常的编辑流程，这样换错了还能撤销。
         let whole = NSRange(location: 0, length: storage.length)
-        guard textView.shouldChangeText(in: whole, replacementString: document.savedText) else { return }
-        textView.replaceCharacters(in: whole, with: document.savedText)
+        guard textView.shouldChangeText(in: whole, replacementString: new) else { return }
+        textView.replaceCharacters(in: whole, with: new)
         textView.didChangeText()
     }
 

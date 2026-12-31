@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 import Security
 
@@ -7,6 +8,15 @@ enum AppIdentity {
 
     /// 签名里的代码指纹，取不到就用版本号代替。
     static let build: String = codeHash() ?? version
+
+    /// 从哪里打开的。
+    static let location = AppLocation(of: Bundle.main.bundleURL)
+
+    /// 给 AI 看的写脚本说明，编译时从 docs 打包进来，和这一版对得上。
+    static func guide() throws -> AgentGuide {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        return try AgentGuide(version: version, folder: Bundle.main.resourceURL ?? Bundle.main.bundleURL)
+    }
 
     private static var version: String {
         let info = Bundle.main.infoDictionary

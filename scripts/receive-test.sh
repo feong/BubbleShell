@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "只能在 GitHub Actions 里运行"; exit 1; }
 
 DB="$HOME/Library/Messages/chat.db"
-APP="$PWD/dist/BubbleShell.app"
+APP="${APP:-$PWD/dist/BubbleShell.app}"
 WORK="$(mktemp -d)"
 [ -e "$DB" ] || { echo "这台机器上没有消息库，跳过"; exit 0; }
 

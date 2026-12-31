@@ -8,13 +8,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var contacts: [Contact] = []
     public var llm = LLMSettings()
     public var api = APISettings()
+    public var agent = AgentSettings()
     /// 按脚本文件名存，没有的就是默认设置。
     public var scripts: [String: ScriptSettings] = [:]
     public var panel: [PanelItem] = []
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case general, messaging, contacts, llm, api, scripts, panel }
+    enum CodingKeys: String, CodingKey { case general, messaging, contacts, llm, api, agent, scripts, panel }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -23,6 +24,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         contacts = try c.value(.contacts, or: contacts)
         llm = try c.value(.llm, or: llm)
         api = try c.value(.api, or: api)
+        agent = try c.value(.agent, or: agent)
         scripts = try c.value(.scripts, or: scripts)
         panel = try c.value(.panel, or: panel)
     }
@@ -232,5 +234,19 @@ public struct APISettings: Codable, Equatable, Sendable {
         allowsAnyRecipient = try c.value(.allowsAnyRecipient, or: allowsAnyRecipient)
         defaultRecipient = try c.value(.defaultRecipient, or: defaultRecipient)
         requestsPerMinute = try c.value(.requestsPerMinute, or: requestsPerMinute)
+    }
+}
+
+/// AI 工具通过 MCP 读写和试运行脚本。
+public struct AgentSettings: Codable, Equatable, Sendable {
+    /// 试运行会真的执行命令，所以要用的人自己打开。
+    public var isEnabled = false
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey { case isEnabled }
+
+    public init(from decoder: Decoder) throws {
+        isEnabled = try decoder.container(keyedBy: CodingKeys.self).value(.isEnabled, or: isEnabled)
     }
 }

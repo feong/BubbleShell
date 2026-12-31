@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 OUT="${1:?请给出输出目录}"
-APP="$PWD/dist/BubbleShell.app"
+APP="${APP:-$PWD/dist/BubbleShell.app}"
 TOOL="$APP/Contents/MacOS/BubbleShell"
 WORK="$(mktemp -d)"
 DB="$WORK/chat.db"
@@ -58,7 +58,8 @@ cat > "$WORK/settings.json" <<JSON
     }
   },
   "panel": [ { "script": "磁盘.sh" }, { "script": "CPU.sh" }, { "script": "内存.sh" }, { "script": "网站状态.js" }, { "script": "组件一览.sh" } ],
-  "api": { "isEnabled": true, "allowsLAN": false, "port": 18798 }
+  "api": { "isEnabled": true, "allowsLAN": false, "port": 18798 },
+  "agent": { "isEnabled": true }
 }
 JSON
 
@@ -72,25 +73,35 @@ shot 1-panel-light
 expect - "组件一览" "面板上没有卡片"
 ui -e 'set size of window 1 to {1200, 760}'; sleep 1; shot 1-panel-wide
 ui -e 'set size of window 1 to {1060, 700}'
-osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'
-sleep 2; shot 2-panel-dark
-osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
-sleep 1
+dark() { osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"; }
+dark true; sleep 2; shot 2-panel-dark; dark false; sleep 1
 
 # 编几条前几天的历史，再从命令行真的运行一次。
-sqlite3 -cmd ".timeout 5000" "$WORK/history.sqlite" <<'SQL'
+sqlite3 -cmd ".timeout 5000" "$WORK/history.sqlite" <<SQL
 INSERT INTO runs (date, script, origin, person, arguments, output, outcome, duration) VALUES
   (strftime('%s','now') - 180000, '磁盘提醒.sh', 'schedule', NULL, '50', '磁盘还有 142 GB', 'success', 0.3),
   (strftime('%s','now') - 93600, '磁盘提醒.sh', 'schedule', NULL, '50', '失败，退出码 1。' || char(10) || 'df: /System/Volumes/Data: Resource busy', 'failed', 4.2),
   (strftime('%s','now') - 7200, '磁盘提醒.sh', 'message', '我的 iPhone', '200', '磁盘还有 142 GB', 'success', 0.4);
-INSERT INTO messages (run, date, direction, person, text) SELECT id, date, 'received', '我的 iPhone', '磁盘 200' FROM runs WHERE origin = 'message';
-INSERT INTO messages (run, date, direction, person, text) SELECT id, date, 'sent', '我的 iPhone', '磁盘只剩 142 GB，低于 200 GB。' FROM runs WHERE origin = 'message';
+INSERT INTO messages (run, date, direction, contact, person, text) SELECT id, date, 'received', '$ME', '我的 iPhone', '磁盘 200' FROM runs WHERE origin = 'message';
+INSERT INTO messages (run, date, direction, contact, person, text) SELECT id, date, 'sent', '$ME', '我的 iPhone', '磁盘只剩 142 GB，低于 200 GB。' FROM runs WHERE origin = 'message';
+INSERT INTO runs (id, date, script, origin, person, arguments, output, outcome, duration) VALUES
+  (9001, strftime('%s','now') - 5000, '备份文件夹.sh', 'schedule', NULL, '文稿', '正在找移动硬盘…' || char(10) || '没有 /Volumes/Backup，重试 3 次' || char(10) || '备份没有开始', 'failed', 4),
+  (9002, strftime('%s','now') - 3000, '备份文件夹.sh', 'message', '我的 iPhone', '文稿', '已备份到 ~/Desktop/文稿.zip', 'success', 14),
+  (9003, strftime('%s','now') - 90000, '状态.sh', 'message', '家人', '', 'Mac mini，已开机 3 天', 'success', 0.4);
+INSERT INTO messages (run, date, direction, contact, person, text, via, problem) VALUES
+  (9003, strftime('%s','now') - 90000, 'received', '$FAMILY', '家人', '状态', NULL, NULL),
+  (9003, strftime('%s','now') - 89999, 'sent', '$FAMILY', '家人', 'Mac mini，已开机 3 天', NULL, NULL),
+  (9001, strftime('%s','now') - 4996, 'sent', '$ME', '我的 iPhone', '备份没有运行：找不到移动硬盘。', NULL, NULL),
+  (9002, strftime('%s','now') - 3000, 'received', '$ME', '我的 iPhone', '备份 文稿', NULL, NULL),
+  (9002, strftime('%s','now') - 2999, 'question', '$ME', '我的 iPhone', '“备份文件夹.sh”想问：要备份“文稿”（86 MB）到“桌面”吗？' || char(10) || '回复“是”或“否”。', NULL, NULL),
+  (9002, strftime('%s','now') - 2990, 'answer', '$ME', '我的 iPhone', '是', NULL, NULL),
+  (9002, strftime('%s','now') - 2986, 'sent', '$ME', '我的 iPhone', '已备份到 ~/Desktop/文稿.zip', NULL, NULL);
 INSERT INTO events (date, kind, person, text) VALUES (strftime('%s','now') - 600, 'blocked', '+15555550199', '不在白名单里');
 SQL
 "$TOOL" run 磁盘提醒 10
 
 # 脚本页
-keys 2; sleep 2
+keys 3; sleep 2
 pick 脚本 磁盘提醒.sh; shot 3-script
 press - script.schedule; sleep 1; shot 4-schedule
 ui -e 'key code 53'; sleep 1
@@ -145,25 +156,73 @@ press - quiet.end
 grep -q '"all"' "$WORK/quiet.json" && fail "点了恢复，还在免打扰"
 "$TOOL" run 免打扰 2小时
 "$TOOL" run 免打扰 "CPU 18:30"
-"$TOOL" run 磁盘提醒 999999
+"$TOOL" run 磁盘提醒 500
 pick 脚本 磁盘提醒.sh
 sleep 1; shot 9-quiet
 [ "$(sqlite3 "$WORK/history.sqlite" "SELECT COUNT(*) FROM messages WHERE direction = 'muted'")" = 1 ] || fail "没发的没有记进历史"
 "$AX" scroll "$PID" - 1; sleep 1
 press - "快捷指令或终端"
-# macOS 26 上辅助功能的"点按"有时展不开，那就像人一样用鼠标点这一行。
-if [[ "$(dump -)" != *"免打扰，没有发"* ]]; then
-  echo "辅助功能没能展开这一行，改用鼠标点"
-  shot 9-quiet-before
-  pick - "快捷指令或终端"
-fi
 expect - "免打扰，没有发" "历史里没有标明免打扰"
 "$AX" scroll "$PID" - 1; sleep 1
 shot 9-quiet-history
 
+# 像 Claude Code 那样通过 MCP 改一个脚本，历史里看得到，还能在编辑器里换回来
+python3 - "$TOOL" <<'PY' || fail "通过 MCP 改脚本没有成功"
+import json, subprocess, sys
+server = subprocess.Popen([sys.argv[1], "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def ask(id, method, params):
+    server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).encode() + b"\n")
+    server.stdin.flush()
+    return json.loads(server.stdout.readline())["result"]
+def call(id, tool, **arguments):
+    result = ask(id, "tools/call", {"name": tool, "arguments": arguments})
+    assert not result["isError"], result
+    return result["content"][0]["text"]
+ask(1, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "claude-code", "title": "Claude Code", "version": "1"}})
+found = call(2, "read_script", name="磁盘提醒.sh")
+version = found.split("版本：")[1].split("\n")[0]
+content = found.split("下面是完整内容：\n")[1].replace("磁盘快满时发消息告诉我", "磁盘空间不够时提醒我")
+call(3, "try_script", name="磁盘提醒.sh", content=content, arguments=["999999"])
+call(4, "update_script", name="磁盘提醒.sh", content=content, version=version)
+server.stdin.close()
+server.wait(5)
+PY
+sleep 1
+expect - "磁盘空间不够时提醒我" "AI 改了脚本，界面没有跟着变"
+[ "$(sqlite3 "$WORK/history.sqlite" "SELECT COUNT(*) FROM messages WHERE direction = 'muted'")" = 1 ] || fail "AI 试运行时真的去发了消息"
+"$AX" scroll "$PID" - 1; sleep 1
+press - "Claude Code 改了内容"; sleep 1
+shot 11-agent-history
+press - "在编辑器里换回来"; sleep 2
+expect 磁盘提醒.sh "有没保存的修改" "没有把改之前的内容放进编辑器"
+keys s; sleep 1
+cmp "$EXAMPLES/磁盘提醒.sh" "$WORK/Scripts/磁盘提醒.sh" || fail "没有换回改之前的内容"
+keys w
+
+# 对话页：补一条发送失败的，再点开一次运行看输出
+sqlite3 -cmd ".timeout 5000" "$WORK/history.sqlite" <<SQL
+INSERT INTO messages (run, date, direction, contact, person, text, via, problem) VALUES
+  (NULL, strftime('%s','now'), 'sent', '$ME', '我的 iPhone', '快递到了，放在门口。', '局域网接口', '“信息”没有响应。');
+SQL
+keys 2; sleep 1
+# 屏幕只有 1024 宽，缩小一点才能拍全。
+ui -e 'set position of window 1 to {20, 40}' -e 'set size of window 1 to {980, 660}'; sleep 1
+pick - "我的 iPhone"
+expect - "没发出去：“信息”没有响应" "对话里没有标明发送失败"
+shot 10-chat
+expect - "免打扰，没有发" "对话里没有标明免打扰"
+press - "备份文件夹.sh"
+expect - "重试 3 次" "点开运行，没有看到输出"
+"$AX" scroll "$PID" - 0; sleep 1
+shot 10-chat-open
+dark true; sleep 2; shot 10-chat-dark; dark false; sleep 1
+pick - "家人"
+expect - "已开机 3 天" "换一个人，对话没有跟着换"
+shot 10-chat-family
+
 # 设置窗口
 keys , "command down" 2
-for tab in 通用:general 权限:access iMessage:messaging 大模型:llm 接口:api; do
+for tab in 通用:general 权限:access iMessage:messaging 大模型:llm MCP:agent 接口:api; do
   press - "${tab%%:*}"
   sleep 1; shot "8-settings-${tab#*:}"
 done

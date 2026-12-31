@@ -5,6 +5,8 @@ public struct Question: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         /// 要不要运行。
         case confirm
+        /// 让不让 AI 试运行。
+        case confirmTrial
         case parameter(ScriptParameter)
     }
 
@@ -22,7 +24,7 @@ public struct Question: Identifiable, Equatable, Sendable {
 
 public enum Answer: Equatable, Sendable {
     /// 已经检查过、可以直接传给脚本的值。确认用 yes 表示。
-    case value(String)
+    case value(String, byPhone: Bool = false)
     case declined(byPhone: Bool)
     case timedOut
 }
@@ -32,8 +34,8 @@ public actor QuestionCenter {
     /// iPhone 发来的一条消息是不是在回答问题。
     public enum Reply: Equatable, Sendable {
         case notAnAnswer
-        /// 已经收下。说明只在需要时回给用户，例如取消了。
-        case accepted(note: String?)
+        /// 已经收下，回答的是 run 这次运行。说明只在需要时回给用户，例如取消了。
+        case accepted(note: String?, run: Int64?)
         /// 对不上或者答得不对，要把说明回给用户，问题还在等。
         case unclear(String)
     }
@@ -169,7 +171,7 @@ public actor QuestionCenter {
         do {
             let answer = try Self.read(text, for: question, byPhone: true)
             close(question.id, with: answer, answeredByPhone: true)
-            return .accepted(note: answer == .declined(byPhone: true) ? "好，“\(question.script)”不继续了。" : nil)
+            return .accepted(note: answer == .declined(byPhone: true) ? "好，“\(question.script)”不继续了。" : nil, run: question.run)
         } catch {
             return .unclear("#\(question.id) \(error.localizedDescription)回复“取消”可以不答。")
         }
@@ -180,13 +182,13 @@ public actor QuestionCenter {
             return .declined(byPhone: byPhone)
         }
         switch question.kind {
-        case .confirm:
+        case .confirm, .confirmTrial:
             guard let agreed = YesNo.read(text) else { throw ReasonError("要回答“是”或“否”。") }
-            return agreed ? .value(ScriptParameter.yes) : .declined(byPhone: byPhone)
+            return agreed ? .value(ScriptParameter.yes, byPhone: byPhone) : .declined(byPhone: byPhone)
         case .parameter(let parameter):
             let value = try parameter.value(from: text)
             guard !value.isEmpty || parameter.isOptional else { throw ReasonError("还没写内容。") }
-            return .value(value)
+            return .value(value, byPhone: byPhone)
         }
     }
 
@@ -221,6 +223,7 @@ extension Question.Kind {
     public var question: String {
         switch self {
         case .confirm: return "现在运行吗？"
+        case .confirmTrial: return "AI 想试运行它，可以吗？"
         case .parameter(let parameter): return parameter.question
         }
     }
@@ -242,7 +245,7 @@ extension Question {
         let minutes = max(1, Int((expiresAt.timeIntervalSince(askedAt) / 60).rounded()))
         var lines: [String]
         switch kind {
-        case .confirm:
+        case .confirm, .confirmTrial:
             lines = ["要运行“\(script)”吗？", "回复“是”或“否”。"]
         case .parameter(let parameter):
             lines = ["“\(script)”想问：\(parameter.question)"]

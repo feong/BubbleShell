@@ -99,7 +99,7 @@ private struct QuestionView: View {
 
     @ViewBuilder private var controls: some View {
         switch question.kind {
-        case .confirm:
+        case .confirm, .confirmTrial:
             HStack {
                 Spacer()
                 Button("不运行") { decline() }

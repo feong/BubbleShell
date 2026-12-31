@@ -1,0 +1,62 @@
+import Foundation
+
+/// 给 AI 看的写脚本说明。正文就是 docs 里的《写脚本》和《画卡片》，打包在 app 里，所以总和这一版对得上。
+public struct AgentGuide: Sendable {
+    /// 连上 MCP 时先告诉对方的话。
+    static let instructions = """
+    BubbleShell 是 Mac 上的脚本管理器：脚本可以手动、定时、收到 iMessage 时运行，也可以把结果画成面板上的卡片。用这里的工具写、改、试运行脚本。
+
+    步骤：先用 read_guide 读说明，用 list_scripts 看已经有什么。写好先用 try_script 的 content 试，没问题再 create_script 或 update_script 保存。改以前先 read_script。
+
+    try_script 会在用户的 Mac 上真的执行命令，会删改东西、花钱或影响别人的，先问用户。联系人、消息记录、密钥都看不到，也不要写脚本去读。定时、收到什么消息时运行、谁能用、放不放在面板上，只能由用户自己在 BubbleShell 里点开脚本来设，写完告诉用户要设什么。
+    """
+
+    /// 没有工具可用的网页聊天，先看这一段。
+    private static let introduction = """
+    你在帮用户写 BubbleShell 的脚本。BubbleShell 是 Mac 上的脚本管理器：脚本可以手动、定时、收到 iMessage 时运行，也可以把结果画成面板上的卡片。
+
+    一次给一个完整的文件，写明文件名，例如 `备份.sh`。用户会在 BubbleShell 的“脚本”页点右上角的加号新建，把内容贴进去，再点“试运行”。最后告诉用户要在这个脚本的页面里设什么：定时、收到什么消息时运行、谁能用、放不放在面板上。
+    """
+
+    private static let rules = """
+    写的时候注意：
+
+    - 第一行写解释器，例如 `#!/bin/bash`。接着的第一行注释是说明，会显示在列表里。需要的参数用 `@param` 声明。
+    - 要给人看的结果打印到标准输出。出错时打印原因，用不是 0 的退出码退出。
+    - 不能等键盘输入，要问用户就用 `bubble ask`。
+    - 尽量用 macOS 自带的命令，要另外安装的先告诉用户。自带的 bash 是 3.2 版：没有关联数组和 `${变量,,}`，变量后面紧跟中文时写成 `${变量}`。
+    - 会删改文件、花钱或发消息给别人的，先告诉用户。
+    """
+
+    public let version: String
+    /// 贴给网页聊天的。
+    public let text: String
+    /// 给接上 MCP 的，它有工具，不用教它怎么让用户贴。
+    let textForTools: String
+
+    /// 两篇的内容，都是 Markdown。
+    public init(version: String, scripts: String, cards: String) {
+        self.version = version
+        let title = "# 给 BubbleShell 写脚本（\(version) 版）"
+        let rest = [Self.rules, Self.body(scripts), Self.body(cards)]
+        text = ([title, Self.introduction] + rest).joined(separator: "\n\n") + "\n"
+        textForTools = ([title] + rest).joined(separator: "\n\n") + "\n"
+    }
+
+    /// 从文件夹里读，里面有 脚本.md 和 卡片.md。
+    public init(version: String, folder: URL) throws {
+        func read(_ name: String) throws -> String { try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) }
+        self.init(version: version, scripts: try read("脚本.md"), cards: try read("卡片.md"))
+    }
+
+    /// 标题降一级，指向别的文件的链接只留文字。代码块里的 # 是注释，不动。
+    private static func body(_ markdown: String) -> String {
+        var isCode = false
+        return markdown.trimmingCharacters(in: .newlines).components(separatedBy: "\n").map { line in
+            if line.hasPrefix("```") { isCode.toggle() }
+            guard !isCode else { return line }
+            let plain = line.replacingOccurrences(of: #"\[([^\]]+)\]\((?!https?:)[^)]+\)"#, with: "$1", options: .regularExpression)
+            return plain.hasPrefix("#") ? "#" + plain : plain
+        }.joined(separator: "\n")
+    }
+}

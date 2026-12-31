@@ -80,7 +80,7 @@ public struct QuietSummary: Equatable, Sendable {
         var lines = sorted.prefix(shown).map { "\($0.script ?? "局域网接口")：\($0.count) 条\(failed($0.failures, "其中"))" }
         if sorted.count > shown { lines.append("还有 \(sorted.count - shown) 个脚本") }
         let failures = held.reduce(0) { $0 + $1.failures }
-        return "\(heading)。期间有 \(count) 条没发\(failed(failures, "其中"))：\n\(lines.joined(separator: "\n"))\n全文在 Mac 上 BubbleShell 的历史里。"
+        return "\(heading)。期间有 \(count) 条没发\(failed(failures, "其中"))：\n\(lines.joined(separator: "\n"))\n全文在 Mac 上 BubbleShell 的“对话”里。"
     }
 }
 

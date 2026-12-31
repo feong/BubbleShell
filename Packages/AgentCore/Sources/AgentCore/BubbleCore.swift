@@ -39,6 +39,7 @@ public final class BubbleCore: Sendable {
     public let quiet: QuietMode
     public let messages: MessageCenter
     public let tools: ToolService
+    public let desk: ScriptDesk
     private let source: GatedMessageSource
     private let state: State
 
@@ -75,7 +76,7 @@ public final class BubbleCore: Sendable {
         quiet = QuietMode(file: paths.quietFile)
         messenger = Messenger(
             gateway: MessageGateway(sender: dependencies.sender, source: source, confirmationTimeout: dependencies.confirmationTimeout),
-            settings: settings, quiet: quiet
+            settings: settings, quiet: quiet, history: history
         )
         let runs = RunCenter(
             settings: settings, library: library, runner: dependencies.runner, history: history, questions: questions,
@@ -89,9 +90,10 @@ public final class BubbleCore: Sendable {
             settings: settings, source: source, messenger: messenger, questions: questions, runs: runs,
             library: library, history: history, cursorFile: paths.cursorFile
         )
+        desk = ScriptDesk(settings: settings, library: library, runs: runs, history: history)
         tools = ToolService(
             settings: settings, library: library, runs: runs, messages: messages, messenger: messenger, reminders: reminders,
-            quiet: quiet, history: history, makeLLM: dependencies.makeLLM
+            quiet: quiet, desk: desk, makeLLM: dependencies.makeLLM
         )
         state = State(settings: settings)
     }
@@ -103,6 +105,7 @@ public final class BubbleCore: Sendable {
         await messenger.update(settings)
         await runs.update(settings)
         await tools.update(settings)
+        await desk.update(settings)
         await messages.update(settings)
         await scheduler.update(settings)
         // 关掉的脚本不在面板上刷新，卡片还留着位置。
@@ -111,6 +114,7 @@ public final class BubbleCore: Sendable {
 
     public func start(settings: AppSettings) async throws {
         library.removeOldDrafts()
+        await history.adopt(settings.contacts)
         await update(settings)
         await state.start {
             [
@@ -139,7 +143,7 @@ public final class BubbleCore: Sendable {
     /// 运行到点的定时，发到点的提醒，结束到点的免打扰。返回启动的任务，测试时用来等它们结束。
     @discardableResult
     public func runDue(now: Date = Date()) async -> [Task<Void, Never>] {
-        let ended = await quiet.collectEnded(now: now).map { summary in [Task { await self.tell(summary) }] } ?? []
+        let ended = await quiet.collectEnded(now: now).map { summary in [Task { _ = await self.messenger.tell(summary) }] } ?? []
         let due = await scheduler.collectDue(now: now).map { due in Task { await self.run(due) } }
         let reminders = await reminders.collectDue(now: now).map { reminder in Task { await self.deliver(reminder, now: now) } }
         return ended + due + reminders
@@ -147,12 +151,7 @@ public final class BubbleCore: Sendable {
 
     /// 在 Mac 上结束免打扰，期间没发的也汇总成一条发给你。script 为 nil 时全部结束。
     public func unmute(_ script: String?) async {
-        if let summary = await quiet.unmute(script) { await tell(summary) }
-    }
-
-    private func tell(_ summary: QuietSummary) async {
-        guard let problem = await messenger.tell(summary)?.problem else { return }
-        await history.log(.error, "免打扰的汇总没发出去：\(summary.text)。\(problem)")
+        if let summary = await quiet.unmute(script) { await messenger.tell(summary) }
     }
 
     /// 现在就跑一次，不影响原来的安排。
@@ -179,8 +178,7 @@ public final class BubbleCore: Sendable {
 
     private func tellOwner(_ text: String, _ settings: AppSettings, about script: String, isFailure: Bool, in run: Int64?) async {
         guard let owner = settings.owner else { return }
-        let receipt = await messenger.reply(text, to: owner.handle, because: .unprompted(script: script, isFailure: isFailure))
-        if let run { await history.note(sent: text, receipt, person: owner.name, in: run) }
+        await messenger.reply(text, to: owner.handle, because: .unprompted(script: script, isFailure: isFailure), in: run)
     }
 
     private func deliver(_ reminder: Reminder, now: Date) async {
@@ -189,7 +187,6 @@ public final class BubbleCore: Sendable {
         let isLate = now.timeIntervalSince(reminder.date) > 300
         let text = isLate ? "提醒（原定 \(ScheduleParser.format(reminder.date))）：\(reminder.text)" : "提醒：\(reminder.text)"
         // 提醒是自己定的，免打扰时也发。
-        let receipt = await messenger.send(text, to: person.handle, because: .expected)
-        if let problem = receipt.problem { await history.log(.error, "提醒没发出去：\(reminder.text)。\(problem)", person: person.name) }
+        _ = await messenger.send(text, to: person.handle, because: .expected)
     }
 }

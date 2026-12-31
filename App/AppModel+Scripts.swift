@@ -87,9 +87,10 @@ extension AppModel {
         if selectedScript == script.fileName { selectedScript = scripts.first?.fileName }
     }
 
-    func editScript(_ name: String) {
+    /// text 不为空时，编辑器里换成它，但不保存。
+    func editScript(_ name: String, replacingWith text: String? = nil) {
         guard let script = scripts.first(where: { $0.fileName == name }) else { return }
-        EditorWindows.shared.open(script)
+        EditorWindows.shared.open(script, replacingWith: text)
     }
 
     func openScriptsFolder() { NSWorkspace.shared.open(paths.scriptsDirectory) }
@@ -167,6 +168,6 @@ extension AppModel {
     /// 贴进"快捷指令"的"运行 Shell 脚本"里就能用。
     func shellCommand(for script: String) -> String {
         let program = Bundle.main.executablePath ?? "/Applications/BubbleShell.app/Contents/MacOS/BubbleShell"
-        return "\(ShellText.quote(program)) run \(ShellText.quote(script)) \"$@\""
+        return "\(ShellText.shellQuote(program)) run \(ShellText.shellQuote(script)) \"$@\""
     }
 }

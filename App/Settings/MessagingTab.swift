@@ -46,9 +46,9 @@ struct MessagingTab: View {
             }
 
             Section {
-                EventList(kinds: [.blocked, .unmatched], empty: "没有。")
+                EventList(kinds: [.blocked], empty: "没有。")
             } header: {
-                Text("没有处理的消息")
+                Text("拦下的消息")
             } footer: {
                 Text("陌生人、短信和群聊的消息一律不处理，也不回复。这里只记谁在什么时候发的，不记内容。").note()
             }

@@ -76,9 +76,7 @@ public struct ScriptLibrary: Sendable {
     /// 新建一个脚本，没写扩展名就当作 .sh。没给内容时按类型写好开头。
     @discardableResult
     public func create(named rawName: String, content: String? = nil) throws -> URL {
-        var name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains(":") else { throw ScriptError.badName(rawName) }
-        if (name as NSString).pathExtension.isEmpty { name += ".sh" }
+        let name = try Self.fileName(from: rawName)
         let url = directory.appendingPathComponent(name)
         guard !FileManager.default.fileExists(atPath: url.path) else { throw ScriptError.alreadyExists(name) }
         guard FileManager.default.createFile(
@@ -90,9 +88,7 @@ public struct ScriptLibrary: Sendable {
 
     /// 改名，没写扩展名就沿用原来的。返回新的文件名。
     public func rename(_ script: ScriptInfo, to rawName: String) throws -> String {
-        var name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains(":") else { throw ScriptError.badName(rawName) }
-        if (name as NSString).pathExtension.isEmpty, !script.url.pathExtension.isEmpty { name += "." + script.url.pathExtension }
+        let name = try Self.fileName(from: rawName, defaultExtension: script.url.pathExtension)
         guard name != script.fileName else { return name }
         let url = directory.appendingPathComponent(name)
         // 只改大小写时，系统会说新名字已经存在，那其实是同一个文件。
@@ -101,6 +97,15 @@ public struct ScriptLibrary: Sendable {
         }
         try FileManager.default.moveItem(at: script.url, to: url)
         return name
+    }
+
+    /// 只能是一个文件名，不能指到别的文件夹去。
+    static func fileName(from text: String, defaultExtension: String = "sh") throws -> String {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isPlain = !name.contains("/") && !name.contains(":") && !name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+        guard !name.isEmpty, !name.hasPrefix("."), isPlain else { throw ScriptError.badName(text) }
+        guard (name as NSString).pathExtension.isEmpty, !defaultExtension.isEmpty else { return name }
+        return "\(name).\(defaultExtension)"
     }
 
     /// 试运行用的临时副本，放在同一个目录里，脚本按相对位置找别的文件也找得到。以点开头，不会出现在列表里。

@@ -5,6 +5,8 @@ public struct RunRecord: Identifiable, Equatable, Sendable {
     /// 怎么运行起来的。
     public enum Origin: String, CaseIterable, Sendable {
         case manual, trial, schedule, message, external, script, panel
+        /// AI 工具通过 MCP 试运行。
+        case agent
 
         public var title: String {
             switch self {
@@ -15,13 +17,17 @@ public struct RunRecord: Identifiable, Equatable, Sendable {
             case .external: return "快捷指令或终端"
             case .script: return "其他脚本"
             case .panel: return "面板"
+            case .agent: return "AI 试运行"
             }
         }
+
+        /// 脚本里 BUBBLE_RUN 的值。谁在试运行，对脚本来说都一样。
+        var variable: String { self == .agent ? RunRecord.Origin.trial.rawValue : rawValue }
 
         /// 不是你当面点的，所以"先询问"对它有效。
         public var isAutomatic: Bool {
             switch self {
-            case .schedule, .message, .external, .script: return true
+            case .schedule, .message, .external, .script, .agent: return true
             case .manual, .trial, .panel: return false
             }
         }
@@ -62,10 +68,30 @@ public struct RunRecord: Identifiable, Equatable, Sendable {
     public var duration: TimeInterval?
 }
 
-/// 一次运行期间和人的来往。
-public struct RunMessage: Identifiable, Equatable, Sendable {
+/// 和谁来往。
+public struct Peer: Equatable, Sendable {
+    /// 对话按它分开：联系人的编号，不在白名单里的用地址。nil 表示不属于哪个对话，例如人就在 Mac 前面。
+    public var id: String?
+    public var name: String
+
+    public init(id: String?, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    public static let thisMac = Peer(id: nil, name: "这台 Mac")
+}
+
+extension Contact {
+    public var peer: Peer { Peer(id: id.uuidString, name: name) }
+}
+
+/// 和人来往的一条。
+public struct ChatMessage: Identifiable, Equatable, Sendable {
     public enum Direction: String, Sendable {
         case received, sent, muted, question, answer
+        /// 问了没等到回答，没有正文。
+        case unanswered
 
         public var title: String {
             switch self {
@@ -74,30 +100,64 @@ public struct RunMessage: Identifiable, Equatable, Sendable {
             case .muted: return "免打扰，没有发"
             case .question: return "提问"
             case .answer: return "回答"
+            case .unanswered: return "没有回答"
             }
         }
     }
 
     public var id: Int64
+    /// 属于哪次运行。nil 表示和脚本无关，例如指令列表、提醒。
+    public var run: Int64?
     public var date: Date
     public var direction: Direction
-    public var person: String
+    public var peer: Peer
     public var text: String
-    /// 没发出去的原因。
+    /// 不是这个人发的、也不是脚本发的，是从哪里来的，例如"局域网接口"。
+    public var via: String?
+    /// 没发出去或者没有处理的原因。
     public var problem: String?
 }
 
-/// 不属于某次运行的事：拦下的消息、接口调用、出错。
+/// 对话里的一项：一条消息，或者脚本运行了一次。
+public enum ChatEntry: Identifiable, Equatable, Sendable {
+    case message(ChatMessage)
+    case run(RunRecord)
+
+    public var id: String {
+        switch self {
+        case .message(let message): return "m\(message.id)"
+        case .run(let run): return "r\(run.id)"
+        }
+    }
+
+    public var date: Date {
+        switch self {
+        case .message(let message): return message.date
+        case .run(let run): return run.date
+        }
+    }
+}
+
+/// AI 工具新建或改了一个脚本。
+public struct ScriptEdit: Identifiable, Equatable, Sendable {
+    public var id: Int64
+    public var date: Date
+    public var script: String
+    /// 是哪个工具，它自己报的名字。
+    public var author: String
+    /// 新建的没有改之前的内容。
+    public var isNew: Bool
+}
+
+/// 不属于哪个对话的事：拦下的消息、接口调用。
 public struct AppEvent: Identifiable, Equatable, Sendable {
     public enum Kind: String, CaseIterable, Sendable {
-        case blocked, unmatched, api, error
+        case blocked, api
 
         public var title: String {
             switch self {
             case .blocked: return "已拦截"
-            case .unmatched: return "没有对应的脚本"
             case .api: return "接口"
-            case .error: return "出错"
             }
         }
     }

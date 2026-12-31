@@ -4,14 +4,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP="$PWD/dist/BubbleShell.app"
+APP="${APP:-$PWD/dist/BubbleShell.app}"
 TOOL="$APP/Contents/MacOS/BubbleShell"
 PORT=18799
 WORK="$(mktemp -d)"
 export BUBBLESHELL_HOME="$WORK"
 mkdir "$WORK/Scripts"
 cat > "$WORK/settings.json" <<JSON
-{ "api": { "isEnabled": true, "allowsLAN": false, "port": $PORT } }
+{ "api": { "isEnabled": true, "allowsLAN": false, "port": $PORT }, "agent": { "isEnabled": true } }
 JSON
 
 fail() {
@@ -62,6 +62,42 @@ if "$WORK/bin/bubble" send x 2>"$WORK/errors"; then fail "脚本以外的程序�
 [[ "$(cat "$WORK/errors")" == *"只有 BubbleShell 运行的脚本才能用"* ]] || fail "拒绝的理由不对：$(cat "$WORK/errors")"
 [ "$(sqlite3 "$WORK/history.sqlite" "SELECT script || outcome FROM runs")" = 回声.shfailed ] || fail "没有记进历史"
 
+# 像 AI 工具那样接上 MCP。app 所在的文件夹名字里有空格和中文也要行。
+mkdir "$WORK/我的 应用"
+ditto "$APP" "$WORK/我的 应用/BubbleShell.app"
+python3 - "$WORK/我的 应用/BubbleShell.app/Contents/MacOS/BubbleShell" <<'PY' || fail "MCP 不对"
+import json, subprocess, sys
+
+server = subprocess.Popen([sys.argv[1], "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+count = 0
+
+def ask(method, params):
+    global count
+    count += 1
+    server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": count, "method": method, "params": params}).encode() + b"\n")
+    server.stdin.flush()
+    answer = json.loads(server.stdout.readline())
+    assert answer["id"] == count and "result" in answer, answer
+    return answer["result"]
+
+def call(tool, **arguments):
+    result = ask("tools/call", {"name": tool, "arguments": arguments})
+    assert not result["isError"], result
+    return result["content"][0]["text"]
+
+ask("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "smoke-test", "version": "1"}})
+guide = call("read_guide")
+assert "bubble send" in guide and "SF Symbols" in guide, guide[:200]
+script = "#!/bin/bash\n# 试试 MCP\necho \"$BUBBLE_RUN $1\"\nbubble send 不会真的发\n"
+tried = call("try_script", name="MCP.sh", content=script, arguments=["甲 乙"])
+assert "trial 甲 乙" in tried and "没有真的做" in tried, tried
+call("create_script", name="MCP.sh", content=script)
+assert "MCP.sh：试试 MCP" in call("list_scripts")
+server.stdin.close()
+assert server.wait(5) == 0
+PY
+[ "$(sqlite3 "$WORK/history.sqlite" "SELECT author || script FROM edits")" = smoke-testMCP.sh ] || fail "AI 新建的脚本没有记进历史"
+
 sleep 3
 kill -0 "$PID" 2>/dev/null || fail "app 运行中退出了"
 # 普通窗口程序的类型是 Foreground，会出现在程序坞里。
@@ -71,4 +107,4 @@ kill -0 "$PID" 2>/dev/null || fail "app 运行中退出了"
 
 if [ -n "${SCREENSHOT:-}" ]; then screencapture -x "$SCREENSHOT" || echo "没能截图"; fi
 PASSED=yes
-echo "通过：app 能启动，接口能应答并拒绝没有令牌的请求，能从命令行运行脚本，外面的程序不能借它发消息"
+echo "通过：app 能启动，接口能应答并拒绝没有令牌的请求，能从命令行运行脚本，外面的程序不能借它发消息，MCP 能读写和试运行"

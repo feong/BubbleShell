@@ -24,6 +24,8 @@ final class AppModel: ObservableObject {
     // 主窗口
     @Published var page: Page? = .panel
     @Published var selectedScript: String?
+    /// 对话页上选中的人。
+    @Published var selectedChat: String?
     @Published var scriptSheet: ScriptSheet?
     @Published var scriptToDelete: ScriptInfo?
     @Published var alertMessage: String?
@@ -170,6 +172,7 @@ final class AppModel: ObservableObject {
         await core.panel.setObserver { cards in Task { @MainActor in AppModel.shared.panelCards = cards } }
         await core.scheduler.setObserver { next in Task { @MainActor in AppModel.shared.nextRuns = next } }
         await core.reminders.setObserver { reminders in Task { @MainActor in AppModel.shared.reminders = reminders } }
+        await core.desk.setObserver { script in Task { @MainActor in AppModel.shared.scriptChanged(script) } }
         await core.quiet.setObserver { quiet in Task { @MainActor in AppModel.shared.quiet = quiet } }
         await core.questions.setObserver { questions in
             Task { @MainActor in
@@ -343,6 +346,12 @@ final class AppModel: ObservableObject {
     func refreshScripts() {
         let current = core.library.list()
         if current != scripts { scripts = current }
+    }
+
+    /// AI 新建或改了脚本。
+    private func scriptChanged(_ script: String) {
+        refreshScripts()
+        if settings.isOnPanel(script) { refreshCard(script) }
     }
 
     func isRunning(_ script: String) -> Bool { active.contains { $0.script == script } }

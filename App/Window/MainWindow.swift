@@ -1,15 +1,16 @@
 import AgentCore
 import SwiftUI
 
-/// 左边栏的两页。
+/// 左边栏的几页。
 enum Page: String, CaseIterable, Identifiable, Hashable {
-    case panel, scripts
+    case panel, chat, scripts
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .panel: return "面板"
+        case .chat: return "对话"
         case .scripts: return "脚本"
         }
     }
@@ -17,6 +18,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     var icon: String {
         switch self {
         case .panel: return "square.grid.2x2"
+        case .chat: return "bubble.left.and.bubble.right"
         case .scripts: return "scroll"
         }
     }
@@ -57,6 +59,7 @@ struct MainWindow: View {
             Group {
                 switch page {
                 case .panel: PanelPage()
+                case .chat: ChatPage()
                 case .scripts: ScriptsPage()
                 }
             }

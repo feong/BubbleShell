@@ -100,14 +100,44 @@ public final class ToolSocketServer: @unchecked Sendable {
     }
 }
 
-public enum ToolSocketClient {
+/// 正在等结果的一次请求。从别的线程上取消时断开连接，app 那边看到断了就把脚本停掉。
+final class ToolCall: @unchecked Sendable {
+    private let lock = NSLock()
+    private var descriptor: Int32?
+    private var hasEnded = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return hasEnded
+    }
+
+    func cancel() {
+        lock.lock()
+        defer { lock.unlock() }
+        hasEnded = true
+        if let descriptor { shutdown(descriptor, SHUT_RDWR) }
+    }
+
+    /// 连接开着的时候才有。关掉以前要先换成 nil，免得断开了别人的。
+    fileprivate func use(_ descriptor: Int32?) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if descriptor != nil, hasEnded { throw CancellationError() }
+        self.descriptor = descriptor
+    }
+}
+
+enum ToolSocketClient {
     /// 连不上时返回 nil，说明 app 没在运行。
-    public static func send(_ request: ToolRequest, to path: String) throws -> ExternalResult? {
+    static func send(_ request: ToolRequest, to path: String, call: ToolCall = ToolCall()) throws -> ExternalResult? {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw ToolSocket.lastError() }
         defer { close(descriptor) }
         ToolSocket.ignoreBrokenPipe(descriptor)
         guard try ToolSocket.withAddress(path, { connect(descriptor, $0, $1) == 0 }) else { return nil }
+        try call.use(descriptor)
+        defer { try? call.use(nil) }
         guard ToolSocket.writeFrame(try JSONEncoder().encode(request), to: descriptor),
               let data = ToolSocket.readFrame(descriptor)
         else { throw ReasonError("和 BubbleShell 的连接断了。") }

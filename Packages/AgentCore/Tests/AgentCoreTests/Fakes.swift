@@ -120,10 +120,13 @@ struct Harness {
         await core.messages.handle(Self.message(text, from: contact.handle, date: now), now: now)
     }
 
-    /// 等到有问题在等回答。
+    /// 等到有问题在等回答，要发到 iPhone 的也已经发了。
     func nextQuestion(after id: Int = 0) async throws -> Question {
         for _ in 0..<500 {
-            if let question = await core.questions.questions.last, question.id > id { return question }
+            if let question = await core.questions.questions.last, question.id > id {
+                if question.handle == nil { return question }
+                if await sender.texts.contains(where: { $0.contains("#\(question.id)，") }) { return question }
+            }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         throw ReasonError("一直没有等到提问")

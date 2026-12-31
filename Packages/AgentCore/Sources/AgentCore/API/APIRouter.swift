@@ -107,7 +107,7 @@ public actor APIRouter {
             return Self.error(403, "收件人不在白名单里")
         }
 
-        let receipt = await messenger.send(text, to: recipient, because: .unprompted(script: nil))
+        let receipt = await messenger.send(text, to: recipient, because: .unprompted(script: nil), via: "局域网接口")
         let name = settings.contact(for: recipient)?.name ?? recipient
         let note: String
         switch receipt.status {

@@ -10,7 +10,10 @@ final class APITests: XCTestCase {
         settings.api.defaultRecipient = Harness.owner.handle
         change(&settings)
         let gateway = MessageGateway(sender: sender, source: FakeMessageSource(), confirmationTimeout: 0.1, confirmationInterval: 0.02)
-        return APIRouter(settings: settings, secrets: secrets, messenger: Messenger(gateway: gateway, settings: settings), history: HistoryStore(file: nil))
+        let history = HistoryStore(file: nil)
+        return APIRouter(
+            settings: settings, secrets: secrets, messenger: Messenger(gateway: gateway, settings: settings, history: history), history: history
+        )
     }
 
     private func post(_ path: String, _ body: String, token: String? = nil, type: String = "application/json") -> HTTPRequest {
@@ -38,7 +41,9 @@ final class APITests: XCTestCase {
         let history = HistoryStore(file: nil)
         let router = APIRouter(
             settings: settings, secrets: secrets,
-            messenger: Messenger(gateway: MessageGateway(sender: sender, source: FakeMessageSource()), settings: settings, quiet: quiet),
+            messenger: Messenger(
+                gateway: MessageGateway(sender: sender, source: FakeMessageSource()), settings: settings, quiet: quiet, history: history
+            ),
             history: history
         )
         // 不是出错，调用的一方不用重试。
@@ -54,6 +59,10 @@ final class APITests: XCTestCase {
         XCTAssertEqual(texts, ["y"])
         let events = await history.events([.api])
         XCTAssertEqual(events.last?.text, "免打扰，没有发给 我：洗好了")
+        let chat = await history.latestMessages().first { $0.peer == Harness.owner.peer }
+        XCTAssertEqual(chat?.direction, .muted)
+        XCTAssertEqual(chat?.text, "洗好了")
+        XCTAssertEqual(chat?.via, "局域网接口")
         let held = await quiet.current.all?.held
         XCTAssertEqual(held, [.init(script: nil, count: 1, failures: 0)])
     }
@@ -70,10 +79,11 @@ final class APITests: XCTestCase {
     }
 
     func testEmptyStoredTokenNeverMatches() async {
+        let history = HistoryStore(file: nil)
         let router = APIRouter(
             settings: Harness.settings, secrets: InMemorySecretStore(),
-            messenger: Messenger(gateway: MessageGateway(sender: sender, source: FakeMessageSource()), settings: Harness.settings),
-            history: HistoryStore(file: nil)
+            messenger: Messenger(gateway: MessageGateway(sender: sender, source: FakeMessageSource()), settings: Harness.settings, history: history),
+            history: history
         )
         let response = await router.respond(to: post("/v1/messages", "{}", token: ""), remote: "10.0.0.2")
         XCTAssertEqual(response.status, 401)

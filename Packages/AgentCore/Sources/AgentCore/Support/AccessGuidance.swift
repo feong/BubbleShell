@@ -146,9 +146,4 @@ public enum AccessGuidance {
     }
 
     public static let automationSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
-
-    /// 放在这些地方的 app，授权容易失效：系统会从临时位置运行它，或者之后还要搬走。
-    public static func shouldMoveToApplications(_ path: String) -> Bool {
-        path.contains("/AppTranslocation/") || path.contains("/Downloads/") || path.hasPrefix("/Volumes/")
-    }
 }

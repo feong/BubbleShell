@@ -205,6 +205,52 @@ final class MessageCenterTests: XCTestCase {
         XCTAssertTrue(sent.allSatisfy { $0.recipient == Harness.owner.handle })
     }
 
+    func testTheChatHoldsEverythingBothWays() async throws {
+        let harness = try harness { $0.messaging.messagesPerMinute = 7 }
+        let me = Harness.owner.peer
+        func chat(_ peer: Peer = Harness.owner.peer) async -> [String] {
+            await harness.core.history.chat(with: peer.id!).map { entry in
+                switch entry {
+                case .message(let message): return "\(message.direction.rawValue) \(message.text.prefix(6))\(message.problem.map { "（\($0)）" } ?? "")"
+                case .run(let run): return "运行 \(run.script)"
+                }
+            }
+        }
+        await harness.receive("/没有的")
+        await harness.runner.setResult(ProcessResult(exitCode: 0, output: String(repeating: "x", count: 2000)))
+        await harness.receive("备份")
+        await harness.receive("更多")
+        await harness.core.messages.handle(Harness.message("备份", date: Date().addingTimeInterval(-3600)))
+        var lines = await chat()
+        XCTAssertEqual(lines, [
+            "received /没有的", "sent 没有这个指令", "received 备份", "运行 备份.sh", "sent xxxxxx", "received 更多", "sent xxxxxx",
+            "received 备份（太旧了，没有处理）", "sent Mac 刚恢"
+        ])
+        // 记的是实际发出去的样子，长的分成两条。
+        let parts = await harness.core.history.chat(with: me.id!).compactMap { entry -> String? in
+            guard case .message(let message) = entry, message.text.hasPrefix("x") else { return nil }
+            return message.text
+        }
+        let texts = await harness.sender.texts
+        XCTAssertEqual(parts, texts.filter { $0.hasPrefix("x") })
+
+        // 脚本被拿走了，收到的和回复的也都在。
+        try FileManager.default.removeItem(at: harness.paths.scriptsDirectory.appendingPathComponent("备份.sh"))
+        await harness.sender.fail(with: .noAccount)
+        await harness.receive("备份")
+        lines = await chat()
+        XCTAssertEqual(Array(lines.suffix(3).prefix(2)), ["received 备份", "运行 备份.sh"])
+        XCTAssertTrue(lines.last?.contains("没有启用 iMessage 账号") ?? false, lines.last ?? "")
+
+        // 没有允许的人发来的，只在和他的对话里。
+        await harness.sender.fail(with: nil)
+        await harness.receive("备份", from: Harness.friend)
+        lines = await chat(Harness.friend.peer)
+        XCTAssertEqual(lines, ["received 备份（没有允许这个人用“备份.sh”）", "sent 你不能用“备"])
+        let strangers = await harness.core.history.latestMessages()
+        XCTAssertEqual(strangers.count, 2)
+    }
+
     func testCardsAreSentAsText() async throws {
         let harness = try harness()
         let json = "{\"title\": \"磁盘\", \"items\": [{\"type\": \"stat\", \"label\": \"剩余\", \"value\": \"9 GB\"}]}"

@@ -64,10 +64,29 @@ final class AccessTests: XCTestCase {
     }
 
     func testLocationsThatLoseAccess() {
-        XCTAssertFalse(AccessGuidance.shouldMoveToApplications("/Applications/BubbleShell.app"))
-        XCTAssertTrue(AccessGuidance.shouldMoveToApplications("/Users/me/Downloads/BubbleShell.app"))
-        XCTAssertTrue(AccessGuidance.shouldMoveToApplications(
-            "/private/var/folders/x/T/AppTranslocation/ABC/d/BubbleShell.app"
-        ))
+        func location(_ path: String, isReadOnly: Bool = false, isDownloaded: Bool = true) -> AppLocation {
+            AppLocation(path: path, home: "/Users/me", isReadOnly: isReadOnly, isDownloaded: isDownloaded)
+        }
+        XCTAssertEqual(location("/Applications/BubbleShell.app"), .settled)
+        XCTAssertEqual(location("/Users/me/Applications/BubbleShell.app"), .settled)
+        XCTAssertEqual(location("/private/var/folders/x/T/AppTranslocation/ABC/d/BubbleShell.app"), .temporary)
+        XCTAssertEqual(location("/Volumes/BubbleShell/BubbleShell.app", isReadOnly: true), .temporary)
+        XCTAssertEqual(location("/Volumes/BubbleShell/BubbleShell.app", isReadOnly: true, isDownloaded: false), .temporary)
+        XCTAssertEqual(location("/Users/me/Downloads/BubbleShell.app"), .misplaced)
+        // 从源码编译的，放哪里都不提醒，哪怕代码就在“下载”里。
+        XCTAssertEqual(location("/Users/me/Downloads/BubbleShell/dist/BubbleShell.app", isDownloaded: false), .settled)
+        XCTAssertEqual(location("/Volumes/外接硬盘/BubbleShell.app", isDownloaded: false), .settled)
+    }
+
+    /// 浏览器下载的文件，系统会加一个记号。
+    func testRecognizesDownloadedApps() throws {
+        let app = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/BubbleShell.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        XCTAssertEqual(AppLocation(of: app), .settled)
+        let mark = Data("0081;00000000;Safari;".utf8)
+        let status = mark.withUnsafeBytes { setxattr(app.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, 0) }
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(AppLocation(of: app), .misplaced)
     }
 }

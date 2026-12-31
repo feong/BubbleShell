@@ -34,6 +34,14 @@ public enum ShellText {
         return "\"\(escaped)\""
     }
 
+    /// 贴进终端以后，正好还是这一个参数，里面有空格、$ 和引号都不怕。
+    public static func shellQuote(_ argument: String) -> String {
+        let isPlain = !argument.isEmpty && argument.unicodeScalars.allSatisfy { scalar in
+            CharacterSet.alphanumerics.contains(scalar) || "/._-+=:,@%".unicodeScalars.contains(scalar)
+        }
+        return isPlain ? argument : "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     /// 按空格切参数，支持单双引号和反斜杠。引号没有配对时返回 nil。
     public static func splitArguments(_ text: String) -> [String]? {
         var arguments: [String] = []

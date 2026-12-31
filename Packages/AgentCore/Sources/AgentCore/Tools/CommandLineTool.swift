@@ -4,7 +4,8 @@ import Foundation
 ///
 /// 在脚本里它叫 bubble，能发消息、提问、问大模型；从"快捷指令"和终端调用时，只能用来运行脚本：
 /// /Applications/BubbleShell.app/Contents/MacOS/BubbleShell run 脚本 参数…
-public struct CommandLineTool {
+/// AI 工具用 BubbleShell mcp 启动它，在标准输入输出上说 MCP。
+public struct CommandLineTool: Sendable {
     public static let name = "bubble"
 
     static let usage = """
@@ -25,6 +26,7 @@ public struct CommandLineTool {
     任何地方：
       bubble run [--stdin] 脚本 [参数…]     运行脚本，输出它的结果
       bubble scripts                        列出脚本
+      bubble mcp                            给 AI 工具用的 MCP 服务，由它们自己启动
 
     不写 --to 时，发给触发这次运行的人；定时和手动运行的发给你自己。
     run 的退出码就是脚本的退出码，\(ExternalResult.couldNotRun) 表示没能开始运行，\(ExternalResult.wasStopped) 表示运行太久或被停掉。
@@ -34,23 +36,27 @@ public struct CommandLineTool {
     private let paths: AppPaths
     private let environment: [String: String]
     /// app 没在运行时用来打开它。
-    private let launch: () -> Void
+    private let launch: @Sendable () -> Void
     private let patience: TimeInterval
+    /// 只有 MCP 用到。
+    private let guide: @Sendable () throws -> AgentGuide
 
     public init(
         paths: AppPaths, environment: [String: String] = ProcessInfo.processInfo.environment,
-        patience: TimeInterval = 20, launch: @escaping () -> Void
+        patience: TimeInterval = 20, guide: @escaping @Sendable () throws -> AgentGuide = { throw ReasonError("这里没有写脚本的说明。") },
+        launch: @escaping @Sendable () -> Void
     ) {
         self.paths = paths
         self.environment = environment
         self.patience = patience
+        self.guide = guide
         self.launch = launch
     }
 
     /// 是不是在当命令行用。arguments 包括程序自己的名字；系统打开 app 时也可能带别的参数，那些不算。
     public static func handles(_ arguments: [String]) -> Bool {
         guard let program = arguments.first else { return false }
-        return (program as NSString).lastPathComponent == name || ["run", "scripts"].contains(arguments.dropFirst().first ?? "")
+        return (program as NSString).lastPathComponent == name || ["run", "scripts", "mcp"].contains(arguments.dropFirst().first ?? "")
     }
 
     /// arguments 不含程序自己的名字。返回退出码。
@@ -66,6 +72,9 @@ public struct CommandLineTool {
                 let root = environment["BUBBLE_SOCKET"].map { URL(fileURLWithPath: $0).deletingLastPathComponent() } ?? paths.root
                 let names = ScriptLibrary(directory: AppPaths(root: root).scriptsDirectory).list().map(\.fileName)
                 result = ExternalResult(output: names.map { $0 + "\n" }.joined())
+            case "mcp":
+                MCPServer.serve(AgentTools(guide: try guide(), app: pass), input: input, output: output)
+                return 0
             case "help", "--help", "-h", nil:
                 result = ExternalResult(output: Self.usage)
             case let command?:
@@ -155,19 +164,29 @@ public struct CommandLineTool {
 
     // MARK: 和 app 通信
 
-    private func send(_ action: ToolRequest.Action) throws -> ExternalResult {
+    /// AI 工具要做的交给 app。对方不等了，这边也断开。
+    @Sendable private func pass(_ request: AgentRequest, from client: String?) async throws -> ExternalResult {
+        let call = ToolCall()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global().async { continuation.resume(with: Result { try send(.agent(request, client: client), call: call) }) }
+            }
+        } onCancel: { call.cancel() }
+    }
+
+    private func send(_ action: ToolRequest.Action, call: ToolCall = ToolCall()) throws -> ExternalResult {
         let request = ToolRequest(token: environment["BUBBLE_TOKEN"], action: action)
         let path = environment["BUBBLE_SOCKET"] ?? paths.socketFile.path
-        if let result = try ToolSocketClient.send(request, to: path) { return result }
+        if let result = try ToolSocketClient.send(request, to: path, call: call) { return result }
         // 在脚本里连不上，说明 app 已经退出，不用再把它打开。
         guard request.token == nil else { throw ReasonError("BubbleShell 已经退出了。") }
         launch()
         let deadline = Date().addingTimeInterval(patience)
-        while Date() < deadline {
+        while Date() < deadline, !call.isCancelled {
             Thread.sleep(forTimeInterval: 0.3)
-            if let result = try ToolSocketClient.send(request, to: path) { return result }
+            if let result = try ToolSocketClient.send(request, to: path, call: call) { return result }
         }
-        throw ReasonError("BubbleShell 没有打开，脚本没有运行。")
+        throw ReasonError("BubbleShell 没有打开，什么都没有做。")
     }
 }
 

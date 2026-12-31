@@ -8,12 +8,16 @@
 
 /* Begin PBXBuildFile section */
 		A6E700000000000000000001 /* AgentCore in Frameworks */ = {isa = PBXBuildFile; productRef = A6E700000000000000000002 /* AgentCore */; };
+		A6E700000000000000000021 /* 脚本.md in Resources */ = {isa = PBXBuildFile; fileRef = A6E700000000000000000022 /* 脚本.md */; };
+		A6E700000000000000000023 /* 卡片.md in Resources */ = {isa = PBXBuildFile; fileRef = A6E700000000000000000024 /* 卡片.md */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A6E700000000000000000003 /* BubbleShell.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "BubbleShell.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A6E700000000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A6E70000000000000000000A /* BubbleShell.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BubbleShell.entitlements; sourceTree = "<group>"; };
+		A6E700000000000000000022 /* 脚本.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "脚本.md"; sourceTree = "<group>"; };
+		A6E700000000000000000024 /* 卡片.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "卡片.md"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -41,6 +45,7 @@
 			children = (
 				A6E700000000000000000004 /* App */,
 				A6E700000000000000000008 /* Config */,
+				A6E700000000000000000025 /* docs */,
 				A6E700000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -60,6 +65,15 @@
 				A6E70000000000000000000A /* BubbleShell.entitlements */,
 			);
 			path = Config;
+			sourceTree = "<group>";
+		};
+		A6E700000000000000000025 /* docs */ = {
+			isa = PBXGroup;
+			children = (
+				A6E700000000000000000022 /* 脚本.md */,
+				A6E700000000000000000024 /* 卡片.md */,
+			);
+			path = docs;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -130,6 +144,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A6E700000000000000000021 /* 脚本.md in Resources */,
+				A6E700000000000000000023 /* 卡片.md in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

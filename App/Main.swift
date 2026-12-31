@@ -9,11 +9,11 @@ enum Main {
             BubbleShellApp.main()
             return
         }
-        let tool = CommandLineTool(paths: .standard()) {
-            // 在后台打开 app，不抢走当前窗口。
+        let tool = CommandLineTool(paths: .standard(), guide: { try AppIdentity.guide() }) {
+            // 在后台打开 app，不抢走当前窗口。写明是哪一个，免得打开了安装包里的那份。
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            process.arguments = ["-g", "-b", AppIdentity.bundleID]
+            process.arguments = ["-g", Bundle.main.bundlePath]
             try? process.run()
             process.waitUntilExit()
         }

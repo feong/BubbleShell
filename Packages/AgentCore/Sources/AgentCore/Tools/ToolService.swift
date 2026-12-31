@@ -13,7 +13,7 @@ public actor ToolService {
     private let messenger: Messenger
     private let reminders: ReminderStore
     private let quiet: QuietMode
-    private let history: HistoryStore
+    private let desk: ScriptDesk
     private let makeLLM: @Sendable (LLMSettings) throws -> LLMClient
     private var settings: AppSettings
     private var limiter = RateLimiter()
@@ -23,7 +23,7 @@ public actor ToolService {
 
     public init(
         settings: AppSettings, library: ScriptLibrary, runs: RunCenter, messages: MessageCenter, messenger: Messenger,
-        reminders: ReminderStore, quiet: QuietMode, history: HistoryStore, makeLLM: @escaping @Sendable (LLMSettings) throws -> LLMClient
+        reminders: ReminderStore, quiet: QuietMode, desk: ScriptDesk, makeLLM: @escaping @Sendable (LLMSettings) throws -> LLMClient
     ) {
         self.settings = settings
         self.library = library
@@ -32,7 +32,7 @@ public actor ToolService {
         self.messenger = messenger
         self.reminders = reminders
         self.quiet = quiet
-        self.history = history
+        self.desk = desk
         self.makeLLM = makeLLM
     }
 
@@ -45,8 +45,10 @@ public actor ToolService {
             context = await runs.context(token: token, process: process)
             guard context != nil else { return .failure("这次运行已经结束，或者不是由 BubbleShell 启动的。") }
         }
-        if case .run(let script, let arguments, let input) = request.action {
-            return await run(script, arguments, input, from: context)
+        switch request.action {
+        case .run(let script, let arguments, let input): return await run(script, arguments, input, from: context)
+        case .agent(let request, let client): return await desk.handle(request, from: client)
+        default: break
         }
         guard let context else { return .failure("只有 BubbleShell 运行的脚本才能用这个命令。") }
         do {
@@ -57,8 +59,9 @@ public actor ToolService {
     }
 
     private func perform(_ action: ToolRequest.Action, in context: RunCenter.Context) async throws -> ExternalResult {
+        if let rehearsal = context.rehearsal, let result = try rehearse(action, rehearsal) { return result }
         switch action {
-        case .run: return ExternalResult()
+        case .run, .agent: return ExternalResult()
         case .send(let text, let name): return try await send(text, to: name, in: context)
         case .ask(let question, let options, let type, let name, let timeout):
             return try await ask(question, options, type, to: name, timeout: timeout, in: context)
@@ -93,7 +96,8 @@ public actor ToolService {
     /// 只能从这台 Mac 上来，局域网接口没有这个功能。
     private func run(_ script: String, _ arguments: [String], _ input: Data?, from context: RunCenter.Context?) async -> ExternalResult {
         let report = await runs.run(.init(
-            script: script, arguments: arguments, origin: context == nil ? .external : .script, input: input, asker: context?.asker
+            script: script, arguments: arguments, origin: context == nil ? .external : .script, input: input, asker: context?.asker,
+            rehearsal: context?.rehearsal
         ))
         guard let code = report.exitCode else { return .failure(report.text, exitCode: ExternalResult.couldNotRun) }
         let note = code == ExternalResult.wasStopped && report.outcome != .success ? "运行太久或者被停掉了。\n" : ""
@@ -130,8 +134,7 @@ public actor ToolService {
         guard limiter.allow("send:\(context.script)", limit: Self.sendsPerMinute) else {
             throw ReasonError("发得太快，每个脚本一分钟最多 \(Self.sendsPerMinute) 条。")
         }
-        let receipt = await messenger.send(body, to: person.handle, because: context.reason(toSend: person))
-        if let run = context.run { await history.note(sent: body, receipt, person: person.name, in: run) }
+        let receipt = await messenger.send(body, to: person.handle, because: context.reason(toSend: person), in: context.run)
         if let problem = receipt.problem { throw ReasonError("没发出去：\(problem)") }
         // 因为免打扰没发的不算失败，也不打印什么，免得混进脚本的输出里。脚本想知道就用 bubble mute --check。
         if person.id == context.person?.id { await runs.noteSpoken(context.token) }
@@ -143,30 +146,75 @@ public actor ToolService {
     ) async throws -> ExternalResult {
         try forbidOnPanel(context, "提问")
         guard !question.isEmpty else { throw ReasonError("还没写要问什么。") }
-        let kind: ScriptParameter.Kind
-        switch type {
-        case .text: kind = options.count > 1 ? .choice(options) : .text
-        case .number: kind = .number
-        case .yesNo: kind = .yesNo
-        }
         // 没设自己的地址时也能问，只是只在 Mac 上问。
         let contact = name == nil && context.person == nil ? settings.owner : try recipient(name, in: context)
         let seconds = timeout ?? settings.general.questionTimeoutMinutes * 60
         let answer = await runs.ask(
-            .parameter(ScriptParameter(name: question, kind: kind)), in: context, contact: contact,
+            .parameter(ScriptParameter(name: question, kind: Self.kind(type, options))), in: context, contact: contact,
             timeout: TimeInterval(min(max(seconds, 5), 86400)), usesPhone: name != nil
         )
         switch answer {
-        case .value(let value): return .line(value)
+        case .value(let value, _): return .line(value)
         case .declined: return .failure("用户取消了。", exitCode: 1)
         case .timedOut: return .failure("没有等到回答。", exitCode: 2)
         }
     }
 
+    private static func kind(_ type: ToolRequest.AnswerType, _ options: [String]) -> ScriptParameter.Kind {
+        switch type {
+        case .text: return options.count > 1 ? .choice(options) : .text
+        case .number: return .number
+        case .yesNo: return .yesNo
+        }
+    }
+
+    // MARK: AI 试运行
+
+    /// 会影响别人和以后的都不真的做，只记下来告诉 AI。返回 nil 的照常做。
+    private func rehearse(_ action: ToolRequest.Action, _ rehearsal: Rehearsal) throws -> ExternalResult? {
+        func whom(_ name: String?) -> String { name.map { "“\($0)”" } ?? "用户自己（由消息触发时，是发消息的人）" }
+        switch action {
+        case .send(let text, let name):
+            let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !body.isEmpty else { throw ReasonError("没有要发的内容。") }
+            rehearsal.note("发消息给\(whom(name))：\(body)")
+            return ExternalResult()
+        case .ask(let question, let options, let type, let name, _):
+            guard !question.isEmpty else { throw ReasonError("还没写要问什么。") }
+            let choices = options.count > 1 ? "（\(options.joined(separator: "、"))）" : ""
+            guard let answer = rehearsal.nextAnswer() else {
+                rehearsal.note("提问\(whom(name))：\(question)\(choices)。answers 里没有准备回答，当作没等到")
+                return .failure("没有等到回答。", exitCode: 2)
+            }
+            let value: String
+            do { value = try ScriptParameter(name: question, kind: Self.kind(type, options)).value(from: answer) } catch {
+                rehearsal.note("提问\(whom(name))：\(question)\(choices)。准备的回答“\(answer)”不合适，\(error.localizedDescription)当作没等到")
+                return .failure("没有等到回答。", exitCode: 2)
+            }
+            rehearsal.note("提问\(whom(name))：\(question)\(choices)。用了准备的回答“\(value)”")
+            return .line(value)
+        case .remind(let text, let name):
+            let (date, content) = try Self.reminder(text)
+            rehearsal.note("设提醒给\(whom(name))：\(ScheduleParser.format(date))，\(content)")
+            return .line("好，\(ScheduleParser.format(date))提醒：\(content)（编号 0）")
+        case .listReminders: return .line("没有提醒。")
+        case .cancelReminder(let id): throw ReasonError("没有编号 \(id) 的提醒。")
+        case .mute(let text):
+            rehearsal.note("打开免打扰：\(text.isEmpty ? "全部，一直到恢复为止" : text)")
+            return .line("免打扰打开了。")
+        case .unmute(let text):
+            rehearsal.note("结束免打扰：\(text.isEmpty ? "全部" : text)")
+            return .line("免打扰结束了。")
+        case .run, .ai, .forgetChat, .commands, .listQuiet, .checkQuiet, .agent: return nil
+        }
+    }
+
     // MARK: 大模型
 
-    /// 同一个脚本和同一个人聊的算一段对话。
-    private func chatKey(_ context: RunCenter.Context) -> String { "\(context.script)|\(context.person?.handle ?? "")" }
+    /// 同一个脚本和同一个人聊的算一段对话。AI 试运行的另外算，看不到以前聊过什么。
+    private func chatKey(_ context: RunCenter.Context) -> String {
+        "\(context.script)|\(context.rehearsal == nil ? context.person?.handle ?? "" : "AI")"
+    }
 
     private func ai(_ prompt: String, system: String?, isChat: Bool, in context: RunCenter.Context) async throws -> ExternalResult {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -195,12 +243,17 @@ public actor ToolService {
     private func remind(_ text: String, to name: String?, in context: RunCenter.Context) async throws -> ExternalResult {
         try forbidOnPanel(context, "设提醒")
         let person = try recipient(name, in: context)
+        let (date, content) = try Self.reminder(text)
+        let reminder = try await reminders.add(content, at: date, for: person.handle)
+        return .line("好，\(ScheduleParser.format(date))提醒：\(content)（编号 \(reminder.id)）")
+    }
+
+    private static func reminder(_ text: String) throws -> (date: Date, content: String) {
         guard let (date, content) = ScheduleParser.reminder(text), !content.isEmpty else {
             throw ReasonError("看不懂时间。可以写“18:30 关火”“明天 9:00 开会”“10分钟后 关火”，或者“2027-01-02 09:00 交报告”。")
         }
         guard date > Date() else { throw ReasonError("这个时间已经过了。") }
-        let reminder = try await reminders.add(content, at: date, for: person.handle)
-        return .line("好，\(ScheduleParser.format(date))提醒：\(content)（编号 \(reminder.id)）")
+        return (date, content)
     }
 
     // MARK: 免打扰

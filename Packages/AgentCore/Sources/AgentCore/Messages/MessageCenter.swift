@@ -149,8 +149,9 @@ public actor MessageCenter {
         await messenger.remember(chat: message.chatGUID, for: contact.handle)
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        let entry = await history.note(.received, text, with: contact.peer, date: now)
         if now.timeIntervalSince(message.date) > TimeInterval(settings.messaging.maximumAgeSeconds) {
-            await history.log(.blocked, "消息太旧，没有处理：\(text)", person: contact.name)
+            await history.fail(entry, "太旧了，没有处理")
             // 积压很多条时只说一次。
             if limiter.allow("old:\(contact.handle)", limit: 1, now: now) {
                 await reply("Mac 刚恢复，之前发的消息太旧，没有处理。需要的话请重发。", to: contact)
@@ -158,7 +159,7 @@ public actor MessageCenter {
             return
         }
         guard limiter.allow("in:\(contact.handle)", limit: settings.messaging.messagesPerMinute, now: now) else {
-            await history.log(.blocked, "发得太快，没有处理：\(text)", person: contact.name)
+            await history.fail(entry, "发得太快，没有处理")
             if limiter.allow("slow:\(contact.handle)", limit: 1, now: now) { await reply("发得太快了，请过一分钟再试。", to: contact) }
             return
         }
@@ -168,18 +169,19 @@ public actor MessageCenter {
             return
         }
         switch await questions.receive(text, from: contact.handle, now: now) {
-        case .accepted(let note):
+        case .accepted(let note, let run):
+            await history.assign(entry, to: run, as: .answer)
             if let note { await reply(note, to: contact) }
         case .unclear(let explanation):
             await reply(explanation, to: contact)
         case .notAnAnswer:
-            await route(text, from: contact, now: now)
+            await route(text, from: contact, entry: entry, now: now)
         }
     }
 
-    private func route(_ text: String, from contact: Contact, now: Date) async {
+    /// entry 是这条消息在历史里的编号。
+    private func route(_ text: String, from contact: Contact, entry: Int64, now: Date) async {
         guard let match = MessageRouter.match(text, in: settings.scripts) else {
-            await history.log(.unmatched, text, person: contact.name)
             if MessageRouter.looksLikeCommand(text) {
                 await reply("没有这个指令。" + commandList(for: contact), to: contact)
             } else if !commands(for: contact).isEmpty, now.timeIntervalSince(hinted[contact.handle] ?? .distantPast) > 600 {
@@ -190,7 +192,7 @@ public actor MessageCenter {
             return
         }
         guard settings[script: match.script].message?.allowed.contains(contact.id) == true else {
-            await history.log(.blocked, "没有允许用“\(match.script)”：\(text)", person: contact.name)
+            await history.fail(entry, "没有允许这个人用“\(match.script)”")
             // 对"其他所有消息"说没有权限会很奇怪，像是在偷听聊天。
             if match.command != nil { await reply("你不能用“\(match.command ?? "")”。可以在 Mac 上的 BubbleShell 里打开。", to: contact) }
             return
@@ -201,12 +203,13 @@ public actor MessageCenter {
         let arguments = match.command == nil ? [body] : MessageRouter.arguments(from: body, for: parameters)
         let notice = Task {
             try await Task.sleep(nanoseconds: UInt64(progressDelay * 1_000_000_000))
-            guard await self.runs.active.contains(where: { $0.script == match.script && $0.person == contact.name && !$0.isWaiting }) else { return }
-            await self.reply("“\(match.command ?? match.script)”还在运行，跑完把结果发给你。", to: contact)
+            let active = await self.runs.active.last(where: { $0.script == match.script && $0.person == contact.name })
+            guard let active, !active.isWaiting else { return }
+            await self.reply("“\(match.command ?? match.script)”还在运行，跑完把结果发给你。", to: contact, in: active.id)
         }
         let report = await runs.run(.init(
             script: match.script, arguments: arguments, origin: .message,
-            trigger: .init(contact: contact, message: text, command: match.command)
+            trigger: .init(contact: contact, message: text, command: match.command, entry: entry)
         ))
         notice.cancel()
         await answer(report, to: contact)
@@ -224,12 +227,7 @@ public actor MessageCenter {
     }
 
     private func reply(_ text: String, to contact: Contact, in run: Int64? = nil) async {
-        let receipt = await messenger.reply(text, to: contact.handle, because: .expected)
-        if let run {
-            await history.note(sent: text, receipt, person: contact.name, in: run)
-        } else if let problem = receipt.problem {
-            await history.log(.error, "没能回复 \(contact.name)：\(problem)")
-        }
+        await messenger.reply(text, to: contact.handle, because: .expected, in: run)
     }
 
     // MARK: 能用的指令

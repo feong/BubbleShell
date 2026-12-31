@@ -17,11 +17,13 @@ public struct ToolRequest: Codable, Equatable, Sendable {
         case unmute(String)
         case listQuiet
         case checkQuiet
+        /// 从 MCP 来的，client 是对方报的名字。
+        case agent(AgentRequest, client: String?)
     }
 
     public enum AnswerType: String, Codable, Sendable { case text, number, yesNo }
 
-    /// 这次运行的令牌。从快捷指令和终端来的没有，只能用来运行脚本。
+    /// 这次运行的令牌。从快捷指令、终端和 MCP 来的没有，只能用来运行和读写脚本。
     public var token: String?
     public var action: Action
 

@@ -8,14 +8,16 @@ final class EditorWindows {
 
     private var controllers: [String: EditorWindow] = [:]
 
-    func open(_ script: ScriptInfo) {
+    func open(_ script: ScriptInfo, replacingWith text: String? = nil) {
         if let existing = controllers[script.fileName] {
             existing.showWindow(nil)
+            if let text { existing.editor.replace(with: text) }
             return
         }
         do {
             let controller = EditorWindow(try EditorModel(script: script))
             controllers[script.fileName] = controller
+            if let text { controller.editor.replace(with: text) }
             controller.showWindow(nil)
         } catch {
             AppModel.shared.alertMessage = error.localizedDescription

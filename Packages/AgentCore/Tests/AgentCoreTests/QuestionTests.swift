@@ -84,9 +84,9 @@ final class QuestionCenterTests: XCTestCase {
         let unclear = await center.receive("今天天气怎么样", from: me)
         guard case .unclear = unclear else { return XCTFail("应该再问一次") }
         let accepted = await center.receive("好的", from: me)
-        XCTAssertEqual(accepted, .accepted(note: nil))
+        XCTAssertEqual(accepted, .accepted(note: nil, run: nil))
         let answer = await question.answer.value
-        XCTAssertEqual(answer, .value("yes"))
+        XCTAssertEqual(answer, .value("yes", byPhone: true))
     }
 
     func testTwoQuestionsNeedNumbers() async {
@@ -97,12 +97,12 @@ final class QuestionCenterTests: XCTestCase {
         guard case .unclear(let explanation) = ambiguous else { return XCTFail("应该要编号") }
         XCTAssertTrue(explanation.contains("a.sh") && explanation.contains("b.sh"))
         let reply = await center.receive("\(second.id) 照片", from: me)
-        XCTAssertEqual(reply, .accepted(note: nil))
+        XCTAssertEqual(reply, .accepted(note: nil, run: nil))
         let photo = await second.answer.value
-        XCTAssertEqual(photo, .value("照片"))
+        XCTAssertEqual(photo, .value("照片", byPhone: true))
         // 另一个是在 iPhone 上答完的，剩下的这个不会弄混，可以不写编号。
         let no = await center.receive("不", from: me)
-        guard case .accepted(let note?) = no else { return XCTFail("应该收下并说明没有运行") }
+        guard case .accepted(let note?, _) = no else { return XCTFail("应该收下并说明没有运行") }
         XCTAssertTrue(note.contains("a.sh"))
         let declined = await first.answer.value
         XCTAssertEqual(declined, .declined(byPhone: true))
@@ -119,9 +119,9 @@ final class QuestionCenterTests: XCTestCase {
         let late = await center.receive("＃\(first.id) 是", from: me)
         XCTAssertEqual(late, .unclear("#\(first.id) 已经不在等回答了。"))
         let clear = await center.receive("#\(second.id)：是", from: me)
-        XCTAssertEqual(clear, .accepted(note: nil))
+        XCTAssertEqual(clear, .accepted(note: nil, run: nil))
         let answer = await second.answer.value
-        XCTAssertEqual(answer, .value("yes"))
+        XCTAssertEqual(answer, .value("yes", byPhone: true))
     }
 
     func testTimeoutAndCancellation() async {
@@ -152,7 +152,7 @@ final class QuestionCenterTests: XCTestCase {
         let second = await ask(center, .confirm, script: "b.sh", handle: me)
         let third = await ask(center, .confirm, script: "c.sh", handle: me)
         let numbered = await center.receive("取消 \(third.id)", from: me)
-        guard case .accepted(let note?) = numbered else { return XCTFail("应该取消第三个") }
+        guard case .accepted(let note?, _) = numbered else { return XCTFail("应该取消第三个") }
         XCTAssertTrue(note.contains("c.sh"))
         let thirdAnswer = await third.answer.value
         XCTAssertEqual(thirdAnswer, .declined(byPhone: true))

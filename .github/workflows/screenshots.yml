@@ -36,10 +36,10 @@ jobs:
         id: app
         with:
           path: dist
-          key: app-${{ hashFiles('App/**', 'Packages/**', 'Config/**', 'BubbleShell.xcodeproj/**', 'scripts/build.sh') }}
+          key: app-${{ hashFiles('App/**', 'Packages/**', 'Config/**', 'docs/*.md', 'BubbleShell.xcodeproj/**', 'scripts/build.sh', 'scripts/dmg*') }}
 
       - if: steps.app.outputs.cache-hit != 'true'
-        run: ./scripts/build.sh
+        run: ./scripts/build.sh && ./scripts/dmg.sh
 
       - if: steps.app.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -50,7 +50,14 @@ jobs:
       - name: 给机器起个普通的名字
         run: sudo scutil --set ComputerName "Mac mini"
 
-      - run: ./scripts/screenshots.sh "$RUNNER_TEMP/screenshots"
+      - name: 从安装包装一次
+        run: ./scripts/install-test.sh "$RUNNER_TEMP/screenshots"
+
+      - name: 没放进“应用程序”时的提醒
+        run: ./scripts/location-test.sh "$RUNNER_TEMP/screenshots"
+
+      - name: 走一遍主要的操作
+        run: ./scripts/screenshots.sh "$RUNNER_TEMP/screenshots"
 
       - name: 走一遍授权引导
         run: ./scripts/guide-test.sh "$RUNNER_TEMP/screenshots"

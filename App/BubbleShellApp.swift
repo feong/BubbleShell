@@ -26,7 +26,10 @@ struct BubbleShellApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) { AppModel.shared.start() }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard LocationReminder.allowsStarting() else { return NSApp.terminate(nil) }
+        AppModel.shared.start()
+    }
 
     /// 关掉窗口后继续按时运行脚本，从程序坞或菜单栏可以再打开。
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
