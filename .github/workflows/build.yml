@@ -87,4 +87,4 @@ jobs:
         run: APP=/Applications/BubbleShell.app ./scripts/smoke-test.sh
 
       - name: 用假消息检查接收
-        run: ./scripts/receive-test.sh
+        run: APP=/Applications/BubbleShell.app ./scripts/receive-test.sh
