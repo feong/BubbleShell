@@ -97,6 +97,7 @@ expect - "还有 2 项设置没填。填好以前" "没有说还有设置没填"
 shot settings-1-missing
 dark true; shot settings-1-missing-dark; dark false
 press - script.run
+press - arguments.run
 expect sheet "保存并运行" "没有弹出来填"
 fill sheet setting.DISK_KEY "sk-test-24680"
 press sheet setting.TARGET

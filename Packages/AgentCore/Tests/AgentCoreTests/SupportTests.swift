@@ -18,7 +18,9 @@ final class SupportTests: XCTestCase {
         var settings = Harness.settings
         settings.allow([Harness.owner], "a.sh")
         settings[script: "a.sh"].schedules = [ScriptSchedule(spec: .every(seconds: 60), arguments: ["a b"])]
-        settings.setOnPanel("a.sh", true)
+        settings[script: "a.sh"].oldReport = .always
+        settings.addToPanel("a.sh")
+        settings.setHidden("a.sh", true)
         try JSONFile.save(settings, to: file)
         XCTAssertEqual(try JSONFile.load(AppSettings.self, from: file), settings)
         let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
@@ -38,11 +40,41 @@ final class SupportTests: XCTestCase {
         XCTAssertTrue(MessageTrigger().allowed.isEmpty)
     }
 
+    /// 0.5.0 里选过的刷新间隔和发不发结果，这一版没有了，留着好说一次。
+    func testSettingsThatWentAwayAreRemembered() throws {
+        let old = """
+        {"panel": [{"script": "a.sh"}, {"script": "b.sh", "interval": 0}, {"script": "c.sh"}],
+         "scripts": {
+          "a.sh": {"report": "always", "schedules": [{"id": "11111111-1111-4111-8111-111111111111", "spec": {"every": {"seconds": 60}}, "arguments": [], "isPaused": false}]},
+          "b.sh": {"report": "always", "schedules": []},
+          "c.sh": {"report": "failures", "schedules": [{"id": "22222222-2222-4222-8222-222222222222", "spec": {"every": {"seconds": 60}}, "arguments": [], "isPaused": false}]}
+        }}
+        """
+        var settings = try JSONDecoder().decode(AppSettings.self, from: Data(old.utf8))
+        settings = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(settings.panel, [PanelItem(script: "a.sh"), PanelItem(script: "b.sh", hadInterval: true), PanelItem(script: "c.sh")])
+        XCTAssertEqual(settings[script: "a.sh"].oldReport, .always)
+        XCTAssertNil(settings[script: "b.sh"].oldReport, "没有定时，本来就没发过")
+        XCTAssertNil(settings[script: "c.sh"].oldReport)
+    }
+
+    /// 隐藏的留在原来的位置上，放回来次序不变。
+    func testHiddenCardsKeepTheirPlace() {
+        var settings = AppSettings()
+        for name in ["a.sh", "b.sh", "c.sh"] { settings.addToPanel(name) }
+        settings.setHidden("b.sh", true)
+        settings.addToPanel("b.sh")
+        XCTAssertFalse(settings.isShownOnPanel("b.sh"))
+        settings.addToPanel("d.sh")
+        settings.setHidden("b.sh", false)
+        XCTAssertEqual(settings.panel, ["a.sh", "b.sh", "c.sh", "d.sh"].map { PanelItem(script: $0) })
+    }
+
     func testRenamingAndForgettingScripts() {
         var settings = Harness.settings
         settings.allow([Harness.owner, Harness.friend], "a.sh")
-        settings.setOnPanel("a.sh", true)
-        settings.setOnPanel("a.sh", true)
+        settings.addToPanel("a.sh")
+        settings.addToPanel("a.sh")
         settings.commandOrder = ["a": ["a.sh", "c.sh"], "b": ["c.sh"], "c": ["a.sh"]]
         settings.rename("a.sh", to: "b.sh")
         XCTAssertEqual(settings.panel.map(\.script), ["b.sh"])

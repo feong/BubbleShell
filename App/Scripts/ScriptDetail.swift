@@ -1,15 +1,14 @@
 import AgentCore
 import SwiftUI
 
-/// 一个脚本的全部：运行、编辑、什么时候运行、怎么从别处运行，以及它自己的历史。
+/// 一个脚本的全部：运行、编辑、怎么触发、它自己的设置和历史。
 struct ScriptDetail: View {
     let script: ScriptInfo
 
     @EnvironmentObject private var model: AppModel
-    @State private var values: [String] = []
-    @State private var freeArguments = ""
-    @State private var argumentProblem: String?
+    @State private var isAskingArguments = false
     @State private var isConfirmingRestore = false
+    @State private var showsMore = false
 
     private var name: String { script.fileName }
     private var settings: Binding<ScriptSettings> { $model.settings[script: name] }
@@ -21,29 +20,19 @@ struct ScriptDetail: View {
             Section {
                 header
                 if missing > 0 {
-                    Label("还有 \(missing) 项设置没填。填好以前，定时和消息都不会运行它。", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 6))
+                    Warning("还有 \(missing) 项设置没填。填好以前，定时和消息都不会运行它。")
                 }
-                parameters
-                if let argumentProblem { Text(argumentProblem).foregroundStyle(.red).font(.callout) }
-                ForEach(script.problems, id: \.self) { problem in
-                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.callout)
-                }
+                ForEach(script.problems, id: \.self) { Warning($0) }
                 if let report = model.results[name] { RunResultView(report: report) }
+            } footer: {
+                if !options.isEnabled { Text("现在关掉了，定时、iMessage 和快捷指令都不会运行它。自己点“运行”还可以。").note() }
             }
+            ScriptTriggers(script: script, settings: settings)
             ScriptSettingsSection(script: script)
-            schedule
-            MessageTriggerSection(script: script, settings: settings)
-            panel
             more
             ScriptHistory(script: name)
         }
         .formStyle(.grouped)
-        .onAppear { values = script.parameters.map { $0.defaultValue ?? "" } }
-        .onChange(of: script.parameters) { _, parameters in values = parameters.map { $0.defaultValue ?? "" } }
         .confirmationDialog("把“\(name)”恢复成刚带来的样子？", isPresented: $isConfirmingRestore) {
             Button("恢复原样") { if let item = LibraryScript.named(name) { Task { await model.restore(item) } } }
         } message: {
@@ -51,147 +40,145 @@ struct ScriptDetail: View {
         }
     }
 
-    // MARK: 运行
+    // MARK: 名字、开关和运行
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.title2.bold()).textSelection(.enabled)
-                if !script.summary.isEmpty { Text(script.summary).foregroundStyle(.secondary) }
-            }
-            Spacer()
-            Menu {
-                Button("改名…") { model.scriptSheet = .rename(script) }
-                Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
-                if LibraryScript.named(name) != nil { Button("恢复原样…") { isConfirmingRestore = true } }
-                Divider()
-                Button("移到废纸篓", role: .destructive) { model.scriptToDelete = script }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityIdentifier("script.menu")
-            Button("编辑") { model.editScript(name) }.accessibilityIdentifier("script.edit")
-            if model.isRunning(name) {
-                if model.questions.contains(where: { $0.script == name }) {
-                    Button("回答…") { QuestionWindow.shared.show() }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(.title2.bold()).textSelection(.enabled)
+                    if !script.summary.isEmpty { Text(script.summary).foregroundStyle(.secondary) }
                 }
-                Button("停止") { model.stop(name) }
-            } else {
-                Button("运行", action: start)
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("script.run")
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Text("开启")
+                    Switch(title: "开启", isOn: settings.isEnabled).accessibilityIdentifier("script.enabled")
+                }
+            }
+            HStack(spacing: 8) {
+                run
+                Button("编辑") { model.editScript(name) }.accessibilityIdentifier("script.edit")
+                menu
+                Spacer(minLength: 8)
+                latest
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder private var run: some View {
+        if model.isRunning(name) {
+            if model.questions.contains(where: { $0.script == name }) {
+                Button("回答…") { QuestionWindow.shared.show() }
+            }
+            Button("停止") { model.stop(name) }
+        } else {
+            Button("运行") {
+                // 声明了参数的先填一下，没有的直接运行。
+                if script.parameters.isEmpty { model.run(name, arguments: []) } else { isAskingArguments = true }
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("script.run")
+            .popover(isPresented: $isAskingArguments, arrowEdge: .bottom) {
+                RunArguments(script: script) { arguments in
+                    isAskingArguments = false
+                    model.run(name, arguments: arguments)
+                }
             }
         }
     }
 
-    @ViewBuilder private var parameters: some View {
-        if script.parameters.isEmpty {
+    private var menu: some View {
+        Menu {
             // 用了设置项又没声明参数的，就是不要参数。
-            if script.settings.isEmpty {
-                TextField("参数", text: $freeArguments, prompt: Text("可以不填，多个用空格隔开")).onSubmit(start)
+            if script.parameters.isEmpty, script.settings.isEmpty {
+                Button("带参数运行…") { isAskingArguments = true }.disabled(model.isRunning(name))
+                Divider()
             }
-        } else {
-            ForEach(Array(script.parameters.enumerated()), id: \.element.id) { index, parameter in
-                ParameterField(parameter: parameter, value: value(index), isJustForThisRun: !script.settings.isEmpty).onSubmit(start)
+            Button("改名…") { model.scriptSheet = .rename(script) }
+            Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
+            if LibraryScript.named(name) != nil { Button("恢复原样…") { isConfirmingRestore = true } }
+            Divider()
+            Button("移到废纸篓", role: .destructive) { model.scriptToDelete = script }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityIdentifier("script.menu")
+    }
+
+    /// 上次运行得怎么样。
+    @ViewBuilder private var latest: some View {
+        HStack(spacing: 6) {
+            if let active = model.active.last(where: { $0.script == name }) {
+                ProgressView().controlSize(.small)
+                Text(active.isWaiting ? "在等回答" : "正在运行")
+            } else if let run = model.latestRuns[name] {
+                OutcomeIcon(outcome: run.outcome)
+                Text("上次 \(time(run.date))，\(run.outcome.title)")
+            } else {
+                Text("还没有运行过")
             }
         }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
     }
 
-    private func value(_ index: Int) -> Binding<String> {
-        Binding(
-            get: { values.indices.contains(index) ? values[index] : "" },
-            set: { if values.indices.contains(index) { values[index] = $0 } }
-        )
+    private func time(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? date.formatted(.dateTime.hour().minute()) : ScheduleParser.format(date)
     }
 
-    private func start() {
-        guard !model.isRunning(name) else { return }
-        argumentProblem = nil
-        if script.parameters.isEmpty {
-            guard let arguments = ShellText.splitArguments(ShellText.undoSmartPunctuation(freeArguments)) else {
-                argumentProblem = "参数里的引号没有配对。"
-                return
-            }
-            model.run(name, arguments: arguments)
-        } else {
-            model.run(name, arguments: values)
-        }
-    }
-
-    // MARK: 定时和面板
-
-    private var schedule: some View {
-        Section {
-            ForEach(options.schedules) { ScheduleRow(script: name, schedule: $0) }
-            Button("添加定时…") { model.scriptSheet = .schedule(script: name, nil) }
-                .accessibilityIdentifier("script.schedule")
-            if !options.schedules.isEmpty {
-                Picker("结果发到我的 iPhone", selection: settings.report) {
-                    ForEach(ScriptSettings.Report.allCases) { Text($0.title).tag($0) }
-                }
-            }
-        } header: {
-            Text("定时运行")
-        } footer: {
-            if !options.schedules.isEmpty {
-                if options.schedules.contains(where: { $0.follows != nil && model.settings.followed($0, in: script) != nil }) {
-                    Text("改了跟着的时长，从改的时候起按新的间隔排下一次。").note()
-                }
-                if !model.settings.general.runsSchedules {
-                    Text("所有脚本的定时现在都关着，在设置的“通用”里打开。").foregroundStyle(.orange).note()
-                } else if options.report != .never, model.settings.owner == nil {
-                    Text("还没有添加你自己的 iMessage 地址，结果只记在历史里。").note()
-                }
-            }
-        }
-    }
-
-    private var panel: some View {
-        Section {
-            Toggle("在面板上显示卡片", isOn: Binding(
-                get: { model.settings.isOnPanel(name) }, set: { model.settings.setOnPanel(name, $0) }
-            ))
-            if model.settings.isOnPanel(name) { RefreshPicker(script: name) }
-        } footer: {
-            if model.settings.isOnPanel(name) {
-                Text("面板看得见时才刷新，不算正式运行，历史里只留出错和恢复。").note()
-            }
-        }
-    }
-
-    // MARK: 其他
+    // MARK: 更多选项
 
     private var more: some View {
         Section {
-            Toggle(isOn: settings.isEnabled) {
-                Text("启用")
-                Text("关掉后，定时、消息、面板和快捷指令都不会运行它。自己点“运行”还可以。")
-            }
-            Toggle(isOn: settings.asksFirst) {
-                Text("自动运行前先问我")
-                Text("在这台 Mac 上弹窗，也发消息问你的 iPhone。没人回答就不运行。")
-            }
-            QuietControl(script: name)
-            Picker("最长运行", selection: settings.timeoutSeconds) {
-                Text("和其他脚本一样（\(ScheduleParser.describe(seconds: model.settings.general.timeoutSeconds))）").tag(Int?.none)
-                ForEach(timeouts, id: \.self) { seconds in
-                    Text(seconds == 0 ? "不限" : ScheduleParser.describe(seconds: seconds)).tag(Int?.some(seconds))
-                }
-            }
-            LabeledContent("从快捷指令或终端运行") {
+            Disclosure(isOpen: $showsMore) {} label: {
                 HStack {
-                    let command = model.shellCommand(for: name)
-                    Text(command).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(command)
-                    CopyButton(text: command)
+                    Text("更多选项")
+                    Spacer(minLength: 12)
+                    Text(changed ?? "运行前先问我、免打扰、最长运行、快捷指令")
+                        .font(.callout).foregroundStyle(changed == nil ? .tertiary : .secondary).lineLimit(1)
                 }
             }
-        } header: {
-            Text("更多")
+            .accessibilityIdentifier("script.more")
+            if showsMore { choices }
         } footer: {
-            Text("在“快捷指令”里加一个“运行 Shell 脚本”，把上面那行贴进去，就能拿到脚本的输出。有新文件、连上 Wi-Fi 这类条件，用快捷指令的“自动化”来触发。").note()
+            if showsMore {
+                Text("在“快捷指令”里加一个“运行 Shell 脚本”，把上面那行贴进去，就能拿到脚本的输出。有新文件、连上 Wi-Fi 这类条件，用快捷指令的“自动化”来触发。").note()
+            }
+        }
+    }
+
+    /// 改过的几项，收起来时也看得到。
+    private var changed: String? {
+        var parts: [String] = []
+        if options.asksFirst { parts.append("运行前先问我") }
+        if model.quiet.scripts[name] != nil { parts.append("正在免打扰") }
+        if let seconds = options.timeoutSeconds { parts.append(seconds == 0 ? "运行多久都行" : "最长运行 \(ScheduleParser.describe(seconds: seconds))") }
+        return parts.isEmpty ? nil : parts.joined(separator: "、")
+    }
+
+    @ViewBuilder private var choices: some View {
+        Toggle(isOn: settings.asksFirst) {
+            Text("自动运行前先问我")
+            Text("在这台 Mac 上弹窗，也发消息问你的 iPhone。没人回答就不运行。")
+        }
+        QuietControl(script: name)
+        Picker("最长运行", selection: settings.timeoutSeconds) {
+            Text("和其他脚本一样（\(ScheduleParser.describe(seconds: model.settings.general.timeoutSeconds))）").tag(Int?.none)
+            ForEach(timeouts, id: \.self) { seconds in
+                Text(seconds == 0 ? "不限" : ScheduleParser.describe(seconds: seconds)).tag(Int?.some(seconds))
+            }
+        }
+        LabeledContent("从快捷指令或终端运行") {
+            HStack {
+                let command = model.shellCommand(for: name)
+                Text(command).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(command)
+                CopyButton(text: command)
+            }
         }
     }
 
@@ -202,144 +189,85 @@ struct ScriptDetail: View {
     }
 }
 
-/// 收不收 iMessage。认哪些命令写在脚本里，这里只列出来，重复的标明归了谁。
-private struct MessageTriggerSection: View {
-    let script: ScriptInfo
-    @Binding var settings: ScriptSettings
+/// 橙色的一句提醒，后面可以带按钮。
+struct Warning<Action: View>: View {
+    let text: String
+    let action: Action
 
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.openSettings) private var openSettings
-
-    private var name: String { script.fileName }
-    private var isDeclared: Bool { !script.commands.isEmpty || script.takesAnything }
-    /// 能执行任意命令的，放出去之前要说清楚。
-    private var isDangerous: Bool { LibraryScript.named(name)?.isDangerous ?? false }
-    /// 白名单里只有你自己时，不用再选谁能用，打开就是给你用。
-    private var onlyOwner: Contact? { model.settings.contacts.count == 1 ? model.settings.owner : nil }
-
-    private var isOn: Bool {
-        guard let message = settings.message else { return false }
-        return onlyOwner.map { message.allowed.contains($0.id) } ?? true
+    init(_ text: String, @ViewBuilder action: () -> Action) {
+        self.text = text
+        self.action = action()
     }
 
     var body: some View {
-        Section {
-            Toggle("收到 iMessage 时运行", isOn: Binding(get: { isOn }, set: turn))
-                .disabled(!isDeclared && !isOn)
-                .accessibilityIdentifier("script.message")
-            if let words = settings.message?.oldKeywords, !words.isEmpty { oldKeywords(words) }
-            ForEach(script.commands, id: \.self) { command in
-                CommandRow(command: command, usage: script.usage, occupant: model.commandTable.occupant(of: command, besides: name))
-                    .foregroundStyle(isOn ? .primary : .secondary)
-            }
-            if script.takesAnything {
-                CommandRow(command: nil, usage: "", occupant: model.commandTable.fallbackOccupant(besides: name))
-                    .foregroundStyle(isOn ? .primary : .secondary)
-            }
-            if isOn, onlyOwner == nil { people }
-            if isOn, isDangerous {
-                Label("能用它的人，等于能完全控制这台 Mac。", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange).font(.callout)
-            }
-        } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                if isOn, !model.settings.messaging.isReceiving {
-                    HStack(spacing: 4) {
-                        Text("现在没有打开收 iMessage。").foregroundStyle(.orange)
-                        Button("去打开", action: openMessaging).buttonStyle(.link)
-                    }
-                }
-                if !isDeclared {
-                    Text("脚本里还没有声明命令。点“编辑”，在开头加一行“# @command 名字”，发这个名字就能运行它。")
-                } else if isOn, script.commands.isEmpty {
-                    Text("没对上任何命令的消息都交给它，脚本的输出发回给对方。")
-                } else if isOn {
-                    Text("命令后面空一格写参数，脚本的输出发回给对方。命令写在脚本开头，要改就点“编辑”。")
-                }
-            }
-            .note()
-        }
-    }
-
-    /// 0.4.0 里靠关键词运行的，说一次为什么现在不运行了。
-    private func oldKeywords(_ words: [String]) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Label(
-                "以前消息里有\(words.map { "“\($0)”" }.joined())就会运行它，现在只认命令，不再认关键词。",
-                systemImage: "exclamationmark.triangle"
-            )
-            .foregroundStyle(.orange)
-            Spacer()
-            Button("知道了") { settings.message?.oldKeywords = [] }
+            Label(text, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            Spacer(minLength: 8)
+            action
         }
         .font(.callout)
-    }
-
-    @ViewBuilder private var people: some View {
-        if model.settings.contacts.isEmpty {
-            LabeledContent("谁能用") { Button("添加联系人…", action: openMessaging) }
-        } else {
-            LabeledContent("谁能用") {
-                VStack(alignment: .trailing, spacing: 6) {
-                    ForEach(model.settings.contacts) { contact in
-                        Toggle(contact.name, isOn: isAllowed(contact)).toggleStyle(.checkbox)
-                    }
-                }
-            }
-        }
-    }
-
-    private func openMessaging() {
-        model.settingsTab = .messaging
-        openSettings()
-    }
-
-    private func turn(_ isOn: Bool) {
-        guard isOn else {
-            settings.message = nil
-            return
-        }
-        // 人多的时候，能执行任意命令的要你自己勾给谁用。
-        let owner = isDangerous ? onlyOwner : model.settings.owner
-        settings.message = MessageTrigger(allowed: Set([owner?.id].compactMap { $0 }))
-    }
-
-    private func isAllowed(_ contact: Contact) -> Binding<Bool> {
-        Binding(
-            get: { settings.message?.allowed.contains(contact.id) ?? false },
-            set: { isOn in
-                if isOn { settings.message?.allowed.insert(contact.id) } else { settings.message?.allowed.remove(contact.id) }
-            }
-        )
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
-/// 一条命令和它的参数。command 为 nil 时，是没对上命令的其他所有消息。
-private struct CommandRow: View {
-    let command: String?
-    let usage: String
-    /// 先用了它的那个脚本。
-    let occupant: String?
+extension Warning where Action == EmptyView {
+    init(_ text: String) { self.init(text) { EmptyView() } }
+}
 
-    @EnvironmentObject private var model: AppModel
+/// 点运行以后先填参数，默认值已经填好。
+private struct RunArguments: View {
+    let script: ScriptInfo
+    let run: ([String]) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var values: [String]
+    @State private var free = ""
+    @State private var problem: String?
+
+    init(script: ScriptInfo, run: @escaping ([String]) -> Void) {
+        self.script = script
+        self.run = run
+        _values = State(initialValue: script.parameters.map { $0.defaultValue ?? "" })
+    }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if let command {
-                Text(command).font(.body.monospaced()).strikethrough(occupant != nil)
-                if !usage.isEmpty { Text(usage).foregroundStyle(.secondary).lineLimit(1) }
-            } else {
-                Text("其他所有消息").strikethrough(occupant != nil)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("运行“\(script.fileName)”").font(.headline)
+            Form {
+                if script.parameters.isEmpty {
+                    TextField("参数", text: $free, prompt: Text("多个用空格隔开")).accessibilityIdentifier("arguments.free")
+                }
+                ForEach(Array(script.parameters.enumerated()), id: \.element.id) { index, parameter in
+                    ParameterField(parameter: parameter, value: value(index), isJustForThisRun: !script.settings.isEmpty)
+                }
             }
-            Spacer(minLength: 8)
-            if let occupant {
-                Label("“\(occupant)”先用了，这里不响应", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange).font(.callout).lineLimit(1).truncationMode(.middle)
-                Button("去看看") { model.showScript(occupant) }.buttonStyle(.link).font(.callout)
+            if let problem { Text(problem).foregroundStyle(.red).font(.callout) }
+            HStack {
+                Spacer()
+                Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("运行", action: start).keyboardShortcut(.defaultAction).accessibilityIdentifier("arguments.run")
             }
         }
-        .textSelection(.enabled)
-        .accessibilityElement(children: .contain)
+        .padding(16)
+        .frame(width: 400)
+    }
+
+    private func value(_ index: Int) -> Binding<String> {
+        Binding(
+            get: { values.indices.contains(index) ? values[index] : "" },
+            set: { if values.indices.contains(index) { values[index] = $0 } }
+        )
+    }
+
+    private func start() {
+        guard script.parameters.isEmpty else { return run(values) }
+        guard let arguments = ShellText.splitArguments(ShellText.undoSmartPunctuation(free)) else {
+            problem = "参数里的引号没有配对。"
+            return
+        }
+        run(arguments)
     }
 }
 

@@ -31,17 +31,49 @@ public struct CronExpression: Equatable, Hashable, Sendable, Codable {
         weekdayIsRestricted = !fields[4].hasPrefix("*")
     }
 
-    /// 每天或每周固定时间的，说成"每天 9:00""每周一、三 9:00"。其他的照原样写。
+    /// 说成平常的话，例如"每天 9:00""周一到周五 15:00–21:00，每分钟"。说不清楚的照原样写。
     public var summary: String {
-        guard let minute = minutes.first, minutes.count == 1, let hour = hours.first, hours.count == 1,
-              days.count == 31, !dayIsRestricted, months.count == 12
-        else { return "cron \(source)" }
-        let clock = String(format: "%d:%02d", hour, minute)
-        if weekdays.count == 7 { return "每天 \(clock)" }
-        if weekdays == [1, 2, 3, 4, 5] { return "周一到周五 \(clock)" }
+        guard let day = dayInWords, let (time, rhythm) = timeInWords else { return "cron \(source)" }
+        // 每天从早到晚都一样的，不用再说"每天"。
+        let isPlain = time.isEmpty && day == "每天"
+        return [isPlain ? "" : [day, time].filter { !$0.isEmpty }.joined(separator: " "), rhythm].filter { !$0.isEmpty }.joined(separator: "，")
+    }
+
+    /// 列表里用的，更短：隔一会儿一次的不写几点到几点。
+    var brief: String {
+        guard let day = dayInWords, let (time, rhythm) = timeInWords, !rhythm.isEmpty, !time.isEmpty else { return summary }
+        return day == "每天" ? rhythm : "\(day) \(rhythm)"
+    }
+
+    private var dayInWords: String? {
+        guard months.count == 12 else { return nil }
+        if weekdays.count == 7, dayIsRestricted, !weekdayIsRestricted {
+            guard days.count <= 4 else { return nil }
+            return "每月 \(days.sorted().map(String.init).joined(separator: "、")) 日"
+        }
+        guard days.count == 31, !dayIsRestricted else { return nil }
+        if weekdays.count == 7 { return "每天" }
+        if weekdays == [1, 2, 3, 4, 5] { return "周一到周五" }
+        if weekdays == [0, 6] { return "周末" }
         let names = [(1, "一"), (2, "二"), (3, "三"), (4, "四"), (5, "五"), (6, "六"), (0, "日")]
             .filter { weekdays.contains($0.0) }.map { $0.1 }
-        return "每周\(names.joined(separator: "、")) \(clock)"
+        return "每周\(names.joined(separator: "、"))"
+    }
+
+    /// 几点到几点，以及多久一次。只有几个固定的时间时，都列出来。
+    private var timeInWords: (time: String, rhythm: String)? {
+        let hours = self.hours.sorted(), minutes = self.minutes.sorted()
+        guard let first = hours.first, let last = hours.last else { return nil }
+        func clock(_ hour: Int, _ minute: Int) -> String { String(format: "%d:%02d", hour, minute) }
+        if hours.count * minutes.count <= 4 {
+            return (hours.flatMap { hour in minutes.map { clock(hour, $0) } }.joined(separator: "、"), "")
+        }
+        // 中间断开的说不清楚。
+        guard last - first + 1 == hours.count else { return nil }
+        if minutes.count == 1 { return (hours.count == 24 && minutes[0] == 0 ? "" : "\(clock(first, minutes[0]))–\(clock(last, minutes[0]))", "每小时") }
+        let step = minutes[1] - minutes[0]
+        guard minutes[0] == 0, 60 % step == 0, minutes == Array(stride(from: 0, to: 60, by: step)) else { return nil }
+        return (hours.count == 24 ? "" : "\(clock(first, 0))–\(clock(last + 1, 0))", step == 1 ? "每分钟" : "每 \(step) 分钟")
     }
 
     public init(from decoder: Decoder) throws {

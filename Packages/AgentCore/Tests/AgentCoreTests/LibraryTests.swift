@@ -28,7 +28,7 @@ final class LibraryTests: XCTestCase {
             let info = try harness.core.library.find(script.lastPathComponent)
             XCTAssertFalse(info.summary.isEmpty, item.fileName)
             XCTAssertEqual(info.problems, [], item.fileName)
-            commands += info.commands.map { $0.lowercased() }
+            commands += info.words.map { $0.lowercased() }
         }
         // 自带的都放进来，命令也不会重复。
         XCTAssertEqual(Set(commands).count, commands.count, "\(commands.sorted())")

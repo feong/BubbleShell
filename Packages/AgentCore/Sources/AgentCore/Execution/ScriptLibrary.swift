@@ -11,7 +11,7 @@ public struct ScriptInfo: Identifiable, Equatable, Sendable {
     /// 开头用 @setting 声明的设置项。
     public var settings: [ScriptSetting]
     /// 开头用 @command 声明的命令：iMessage 以其中一个开头时，就运行它。
-    public var commands: [String]
+    public var commands: [ScriptCommand]
     /// 开头写了 @anything：没对上命令的消息也交给它。
     public var takesAnything: Bool
     /// 写得不对的声明，给写脚本的人看。
@@ -25,7 +25,7 @@ public struct ScriptInfo: Identifiable, Equatable, Sendable {
 
     public init(
         fileName: String, summary: String, url: URL, parameters: [ScriptParameter] = [], settings: [ScriptSetting] = [],
-        commands: [String] = [], takesAnything: Bool = false, problems: [String] = []
+        commands: [ScriptCommand] = [], takesAnything: Bool = false, problems: [String] = []
     ) {
         self.fileName = fileName
         self.summary = summary
@@ -221,7 +221,7 @@ public struct ScriptLibrary: Sendable {
                     if info.settings.contains(where: { $0.name == setting.name }) { throw ReasonError("设置项“\(setting.name)”写了两次") }
                     info.settings.append(setting)
                 case "@command":
-                    info.commands.append(try CommandTable.parse(rest, existing: info.commands))
+                    info.commands.append(try ScriptCommand.parse(rest, existing: info.commands))
                 case "@anything":
                     guard rest.isEmpty else { throw ReasonError("后面不用写别的，它接的就是没对上命令的所有消息") }
                     info.takesAnything = true

@@ -37,6 +37,8 @@ public actor RunCenter {
         var trialSettings: [String: String] = [:]
         /// AI 想用真的密钥试，要先在 Mac 上问。
         var wantsSecrets = false
+        /// 哪条定时到点了。只有真的按安排运行的才有。
+        var slot: Scheduler.Slot?
 
         public init(
             script: String, arguments: [String] = [], origin: RunRecord.Origin,
@@ -104,6 +106,8 @@ public actor RunCenter {
         /// 谁在 iPhone 上等着这次运行。发给他的是回复，发给别人的是主动找人。
         var asker: Contact?
         var rehearsal: Rehearsal?
+        /// 脚本说过多久再运行时，推迟的是这条定时。
+        var slot: Scheduler.Slot?
 
         func reason(toSend person: Contact) -> SendReason {
             asker?.id == person.id ? .expected : .unprompted(script: script)
@@ -136,13 +140,16 @@ public actor RunCenter {
     private let vault: ScriptVault
     private let environment: ShellEnvironment
     private let paths: AppPaths
+    /// 正式运行后输出了卡片的，交给面板。
+    private let showCard: @Sendable (_ script: String, _ output: String) async -> Void
     private var settings: AppSettings
     private var entries: [String: Entry] = [:]
     private var observer: (@Sendable ([Active]) -> Void)?
 
     public init(
         settings: AppSettings, library: ScriptLibrary, runner: ProcessRunning, history: HistoryStore,
-        questions: QuestionCenter, messenger: Messenger, quiet: QuietMode, vault: ScriptVault, environment: ShellEnvironment, paths: AppPaths
+        questions: QuestionCenter, messenger: Messenger, quiet: QuietMode, vault: ScriptVault, environment: ShellEnvironment, paths: AppPaths,
+        showCard: @escaping @Sendable (_ script: String, _ output: String) async -> Void = { _, _ in }
     ) {
         self.settings = settings
         self.library = library
@@ -154,6 +161,7 @@ public actor RunCenter {
         self.vault = vault
         self.environment = environment
         self.paths = paths
+        self.showCard = showCard
     }
 
     public func update(_ settings: AppSettings) { self.settings = settings }
@@ -244,7 +252,7 @@ public actor RunCenter {
         let run = await begin(name, arguments: given, outcome: .waiting)
         let context = Context(
             token: TokenGenerator.make(), run: run, script: name, origin: origin, person: person, clock: RunClock(), asker: request.asker,
-            rehearsal: request.rehearsal
+            rehearsal: request.rehearsal, slot: request.slot
         )
         entries[context.token] = Entry(context: context, process: ProcessBox(), startedAt: Date(), isWaiting: true)
         notify()
@@ -270,6 +278,10 @@ public actor RunCenter {
             let text = vault.mask(Self.describe(result, timeout: process.timeout))
             let outcome = Self.outcome(of: result)
             await history.finish(run, output: String(text.prefix(Self.maximumRecordedOutput)), outcome: outcome, duration: result.duration)
+            if outcome == .success, !result.outputWasTruncated, Self.belongsOnPanel(request, script, values: values) {
+                let output = vault.mask(result.output)
+                if CardParser.recognizes(output) { await showCard(name, output) }
+            }
             // 别的程序和脚本拿到的是原样的输出，它们可能就是要用这个。其他地方都遮掉。
             let isRaw = (origin == .external || origin == .script) && request.rehearsal == nil
             return Report(
@@ -288,9 +300,15 @@ public actor RunCenter {
         }
     }
 
+    /// 输出的卡片放不放到面板上。试运行的不算，给快捷指令和别的脚本用的也不算；面板刷新时没有参数，所以另外给了参数的也不算。
+    private static func belongsOnPanel(_ request: Request, _ script: ScriptInfo, values: [String]) -> Bool {
+        [.manual, .schedule, .message].contains(request.origin) && request.draft == nil && request.rehearsal == nil && request.input == nil
+            && values.map(Optional.some) == script.parameters.map(\.fallback)
+    }
+
     private func reasonNotToStart(_ script: String, origin: RunRecord.Origin) -> String? {
-        // 停用的，别的程序和别的脚本也不能运行。定时、消息和面板在来这里以前就挡住了。
-        if origin == .external || origin == .script, !settings[script: script].isEnabled { return "“\(script)”已经停用。" }
+        // 关掉的，别的程序和别的脚本也不能运行。定时、消息和面板在来这里以前就挡住了。
+        if origin == .external || origin == .script, !settings[script: script].isEnabled { return "“\(script)”已经关掉了。" }
         let formal = entries.values.filter { $0.context.origin != .panel }
         if origin == .schedule, formal.contains(where: { $0.context.script == script && $0.context.origin == .schedule }) {
             return "上一次定时还没跑完，这次跳过了。"

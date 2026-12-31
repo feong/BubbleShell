@@ -95,6 +95,8 @@ struct EditorView: View {
 private struct TrialResult: View {
     let report: RunCenter.Report
 
+    @EnvironmentObject private var model: AppModel
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
@@ -103,7 +105,11 @@ private struct TrialResult: View {
                 if let code = report.exitCode, code != 0 { Text("退出码 \(code)").foregroundStyle(.secondary) }
             }
             switch report.card {
-            case .success(let card)?: CardPreview(card: card, name: report.script)
+            case .success(let card)?:
+                CardPreview(card: card, name: report.script)
+                if !model.settings.panel.contains(where: { $0.script == report.script }) {
+                    Text("存好以后点一次“运行”，它就会出现在面板上。").note()
+                }
             case .failure(let problem)?: Label(problem.message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             case nil: EmptyView()
             }

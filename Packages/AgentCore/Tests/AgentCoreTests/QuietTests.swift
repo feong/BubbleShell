@@ -101,8 +101,6 @@ final class QuietSendingTests: XCTestCase {
     private func harness(_ change: (inout AppSettings) -> Void = { _ in }) throws -> Harness {
         var settings = Harness.settings
         settings.allow([Harness.owner, Harness.friend], "a.sh")
-        settings[script: "a.sh"].report = .always
-        settings[script: "b.sh"].report = .always
         change(&settings)
         let harness = try Harness(settings: settings)
         try harness.add("a.sh", command: "a")
@@ -114,7 +112,9 @@ final class QuietSendingTests: XCTestCase {
     func testOnlyUnpromptedMessagesToMeAreHeld() async throws {
         let harness = try harness()
         await harness.core.quiet.mute(nil, until: nil)
+        await harness.runner.setResult(ProcessResult(exitCode: 1, output: "坏了"))
         await harness.core.runNow(hourly, of: "a.sh")
+        await harness.runner.setResult(ProcessResult(exitCode: 0, output: "ok"))
         let nothing = await harness.sender.texts
         XCTAssertEqual(nothing, [])
         // 全文记在历史里，标明没发。
@@ -122,7 +122,7 @@ final class QuietSendingTests: XCTestCase {
         let messages = await harness.core.history.messages(in: run?.id ?? 0)
         XCTAssertEqual(messages.map(\.direction), [.muted])
         XCTAssertNil(messages.first?.problem)
-        XCTAssertTrue(messages.first?.text.contains("ok") ?? false)
+        XCTAssertTrue(messages.first?.text.contains("坏了") ?? false)
 
         // 我发的命令、写错的命令，都照常回复。
         await harness.receive("a")
@@ -144,17 +144,18 @@ final class QuietSendingTests: XCTestCase {
     func testOneScriptOnly() async throws {
         let harness = try harness()
         await harness.core.quiet.mute("a.sh", until: nil)
+        await harness.runner.setResult(ProcessResult(exitCode: 1, output: "坏了"))
         await harness.core.runNow(hourly, of: "a.sh")
         await harness.core.runNow(hourly, of: "b.sh")
         let texts = await harness.sender.texts
-        XCTAssertEqual(texts, ["“b.sh”\nok"])
+        XCTAssertEqual(texts, ["“b.sh”\n失败，退出码 1。\n坏了"])
     }
 
     func testEndsByItselfWithOneSummary() async throws {
         let harness = try harness()
         let end = Date().addingTimeInterval(600)
         await harness.core.quiet.mute(nil, until: end)
-        await harness.core.runNow(hourly, of: "a.sh")
+        _ = await harness.core.messenger.send("脚本自己发的", to: Harness.owner.handle, because: .unprompted(script: "a.sh"))
         await harness.runner.setResult(ProcessResult(exitCode: 1, output: ""))
         await harness.core.runNow(hourly, of: "b.sh")
         for task in await harness.core.runDue(now: end.addingTimeInterval(-1)) { await task.value }

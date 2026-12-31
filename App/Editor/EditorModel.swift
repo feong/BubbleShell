@@ -77,7 +77,7 @@ final class EditorModel: ObservableObject {
         isEdited = false
         hasConflict = false
         app.refreshScripts()
-        if app.settings.isOnPanel(name) { app.refreshCard(name) }
+        if app.settings.isShownOnPanel(name) { app.refreshCard(name) }
     }
 
     private func resolveConflict() async -> Bool {

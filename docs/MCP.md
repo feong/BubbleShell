@@ -1,6 +1,6 @@
 # 让 AI 写脚本
 
-Claude Code、Cursor 这类支持 [MCP](https://modelcontextprotocol.io) 的 AI 工具，可以直接读写和试运行 BubbleShell 里的脚本。你说要什么，它写好、试过、放进来，你在 app 里打开定时或者放到面板上就行。
+Claude Code、Cursor 这类支持 [MCP](https://modelcontextprotocol.io) 的 AI 工具，可以直接读写和试运行 BubbleShell 里的脚本。你说要什么，它写好、试过、放进来，你在 app 里打开定时，或者点一次"运行"让卡片上面板就行。
 
 ## 接上
 
@@ -41,7 +41,9 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 | `recent_runs` | 看一个脚本最近几次的运行结果 |
 | `check_card` | 检查卡片的 JSON 有没有写错 |
 
-它不能删除和改名，也不能改设置项的值、定时、收不收 iMessage、谁能用、放不放在面板上。这些要你自己在脚本的页面里设。命令写在脚本里，它能写，和别的脚本重复时会当场告诉它归了谁。
+它不能删除和改名，也不能改设置项的值、定时、收不收 iMessage、谁能用。这些要你自己在脚本的页面里设。命令、子命令和别名写在脚本里，它能写，和别的脚本重复时会当场告诉它归了谁。
+
+它写的卡片也不会自己跑到面板上：试运行的不算，要你点一次"运行"，或者脚本按你设的定时、命令真的运行过。你隐藏了的，它改了也不会回来。
 
 它给脚本加了新的[设置项](脚本.md#设置项)，又没写默认值的话，会告诉它哪几项要请你填。脚本列表里也会标出"还有几项设置没填"，填好以前这个脚本不会自动运行。
 
@@ -54,7 +56,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 
 要注意的是，这些限制管的是上面这些工具。**试运行会以你的身份真的执行脚本里的命令**，脚本能读到的它就能读到，和你自己在终端里运行一样；给过 BubbleShell 完全磁盘访问权限的话，脚本也有。所以它要试运行时，先看一眼内容再同意。多数 AI 工具默认每次都会问你，不要对 `try_script` 选"总是允许"。
 
-想在 BubbleShell 这边也把一道关，在脚本的页面里打开"自动运行前先问我"，AI 每次试运行它都会先在 Mac 上弹窗问你。
+想在 BubbleShell 这边也把一道关，在脚本页的"更多选项"里打开"自动运行前先问我"，AI 每次试运行它都会先在 Mac 上弹窗问你。
 
 ## 试运行时哪些是真的
 
@@ -63,6 +65,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 - `bubble send`：不发，写明要发给谁、发什么。
 - `bubble ask`、`bubble confirm`：不弹窗，用 AI 准备好的回答；没准备的，当作没等到回答。
 - `bubble remind`、`bubble mute`、`bubble unmute`：不设提醒，不开关免打扰。
+- `bubble next`：不推迟，写明要推迟多久。
 
 设置项用你填的值，没填的和想换个值试的，AI 可以只给这一次用。密钥默认是空的：脚本非要真的密钥才能试时，AI 可以申请，每次都会在 Mac 上弹窗写明是哪几个，你点了"运行"才给。
 

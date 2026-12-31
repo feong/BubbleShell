@@ -12,7 +12,7 @@ Mac 上的脚本管理器。脚本放进来，就能定时运行、画成面板�
 ## 能做什么
 
 - **放什么脚本都行**：Shell、Python、Ruby、JavaScript、AppleScript。在 app 里新建、编辑、试运行，每次运行的输出都留着。
-- **画成卡片**：脚本打印一段 JSON，面板上就画出数字、进度、图表和表格，自动刷新。
+- **画成卡片**：脚本打印一段 JSON，面板上就自己出现数字、进度、图表和表格，到点刷新。
 - **在界面上改设置**：间隔、文件夹、开关、密钥写成设置项，以后不用再改代码。
 - **自动运行**：定时，或者收到 iMessage 时。缺什么会问你，是或否的点个 👍 或 👎 就算回答；不想被打扰时可以先都不发。
 - **用 iPhone 遥控**：发一条 iMessage 就能运行脚本，结果发回来。
@@ -32,7 +32,7 @@ Mac 上的脚本管理器。脚本放进来，就能定时运行、画成面板�
 
 ### 画一张卡片
 
-在"面板"右上角的加号里选"新建画卡片的脚本"。脚本只管把数据打印成 JSON，用什么语言写都行：
+在"脚本"页的加号旁边点箭头，选"新建画卡片的脚本"。脚本只管把数据打印成 JSON，用什么语言写都行，运行一次就自己出现在面板上：
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/usage-cards-dark.webp">
@@ -58,7 +58,7 @@ Mac 上的脚本管理器。脚本放进来，就能定时运行、画成面板�
 bubble send "$TEXT"
 ```
 
-保存以后点"添加定时"，选"每隔一段时间"，跟着"隔多久提醒？"。以后想改成 90 分钟，在页面上改个数字就行。这个脚本是自带的，加号旁边的箭头里就有。
+保存以后在"触发方式"的"定时"那里点"添加"，选"每隔一段时间"，跟着"隔多久提醒？"。以后想改成 90 分钟，在页面上改个数字就行。这个脚本是自带的，加号旁边的箭头里就有。
 
 `bubble send` 会用 Mac 上的"信息"发到你的 iPhone，先在 设置 > iMessage 里把你的地址加进白名单。
 
@@ -69,11 +69,11 @@ bubble send "$TEXT"
   <img src="docs/images/usage-settings-light.webp" alt="左边是脚本里的声明，右边是页面上的设置，一一对应">
 </picture></p>
 
-真的填起来是这样，定时、iMessage 命令和历史也都在这一页：
+真的填起来是这样，怎么触发、命令和历史也都在这一页：
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/script-dark.webp">
-  <img src="docs/images/script-light.webp" alt="脚本页：左边是列表，右边是设置和定时">
+  <img src="docs/images/script-light.webp" alt="脚本页：左边是列表，右边是触发方式和设置">
 </picture></p>
 
 ### 用 iPhone 遥控
@@ -83,7 +83,7 @@ bubble send "$TEXT"
 3. 把你 iPhone 的 iMessage 地址加进白名单。
 4. 用 iPhone 给 Mac 的账号发"帮助"，它会列出能用的命令：状态、进程、提醒、免打扰等。
 
-自己的脚本也行：开头加一行 `# @command 备份`，再在它的页面上打开"收到 iMessage 时运行"，发"备份"就能运行。来往的消息和运行过的脚本都在"对话"里：
+自己的脚本也行：开头加一行 `# @command 备份`，再在它的页面上打开"收到 iMessage 时"，发"备份"就能运行。子命令和别名也写在这里，见[写脚本](docs/脚本.md#子命令和别名)。来往的消息和运行过的脚本都在"对话"里：
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">
@@ -113,6 +113,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 | `bubble ask "备份哪个？" 文稿 照片` | 提问，在 Mac 或 iPhone 上回答，回答打印出来 |
 | `bubble ai "总结一下" < 日志.txt` | 问大模型，用你自己填的服务 |
 | `bubble remind 10m 关火` | 到时候发一条提醒 |
+| `bubble next 5m` | 没事时少跑几次：定时的下一次推迟到 5 分钟后 |
 | `bubble mute 2小时` | 免打扰，结束时汇总成一条 |
 
 反过来，系统的"快捷指令"、终端和别的程序也能运行这里的脚本，局域网里的设备可以通过接口给你发消息。
@@ -133,7 +134,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 脚本以你的身份运行，能做你能做的任何事，只放你信得过的脚本。打开收 iMessage 之前，请先读[安全说明](SECURITY.md)。要点：
 
 - 只认白名单里的 iMessage 地址，每个脚本单独选给谁用。陌生人、短信、群聊一律不处理。
-- 脚本、开关和谁能用都只能在 Mac 上改。能执行任意命令的那个自带脚本默认停用。
+- 脚本、开关和谁能用都只能在 Mac 上改。能执行任意命令的那个自带脚本默认关着。
 - 收 iMessage、MCP 和局域网接口都默认关闭。脚本的密钥只存在钥匙串里。
 
 ## 许可证

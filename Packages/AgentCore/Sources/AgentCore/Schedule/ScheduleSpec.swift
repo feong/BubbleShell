@@ -28,12 +28,33 @@ public enum ScheduleSpec: Codable, Equatable, Sendable {
         }
     }
 
+    /// 还按原来的节奏，date 或以后的第一次。scheduled 是已经排好的一次，间隔从它往后数。
+    func run(notBefore date: Date, afterScheduled scheduled: Date, calendar: Calendar = .current) -> Date? {
+        switch self {
+        case .once:
+            return nil
+        case .every(let seconds):
+            let interval = TimeInterval(max(1, seconds))
+            // 减一点点，免得小数算出来的 5.0000001 变成 6。
+            let steps = max(0, (date.timeIntervalSince(scheduled) / interval - 0.001).rounded(.up))
+            return scheduled.addingTimeInterval(steps * interval)
+        case .cron(let expression):
+            return expression.next(after: max(date, scheduled).addingTimeInterval(-1), calendar: calendar)
+        }
+    }
+
     public var summary: String {
         switch self {
         case .once(let date): return ScheduleParser.format(date)
         case .every(let seconds): return "每 \(ScheduleParser.describe(seconds: seconds))"
         case .cron(let expression): return expression.summary
         }
+    }
+
+    /// 列表里用的，更短。
+    public var brief: String {
+        if case .cron(let expression) = self { return expression.brief }
+        return summary
     }
 }
 

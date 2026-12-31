@@ -15,6 +15,7 @@ public actor ToolService {
     private let quiet: QuietMode
     private let desk: ScriptDesk
     private let vault: ScriptVault
+    private let scheduler: Scheduler
     private let makeLLM: @Sendable (LLMSettings) throws -> LLMClient
     private var settings: AppSettings
     private var limiter = RateLimiter()
@@ -24,7 +25,8 @@ public actor ToolService {
 
     public init(
         settings: AppSettings, library: ScriptLibrary, runs: RunCenter, messages: MessageCenter, messenger: Messenger,
-        reminders: ReminderStore, quiet: QuietMode, desk: ScriptDesk, vault: ScriptVault, makeLLM: @escaping @Sendable (LLMSettings) throws -> LLMClient
+        reminders: ReminderStore, quiet: QuietMode, desk: ScriptDesk, vault: ScriptVault, scheduler: Scheduler,
+        makeLLM: @escaping @Sendable (LLMSettings) throws -> LLMClient
     ) {
         self.settings = settings
         self.library = library
@@ -35,6 +37,7 @@ public actor ToolService {
         self.quiet = quiet
         self.desk = desk
         self.vault = vault
+        self.scheduler = scheduler
         self.makeLLM = makeLLM
     }
 
@@ -81,9 +84,14 @@ public actor ToolService {
             let person = try recipient(nil, in: context)
             guard let removed = try await reminders.remove(id, for: person.handle) else { throw ReasonError("没有编号 \(id) 的提醒。") }
             return .line("已删除提醒：\(removed.text)")
-        case .commands:
+        case .commands(let word):
             let person = try recipient(nil, in: context)
+            if let word { return .line(await messages.commandList(for: person, about: word)) }
             return .line(await messages.commandList(for: person))
+        case .next(let seconds):
+            // 手动、收到消息和面板运行的，没有下一次可推，脚本不用自己分辨。也不打印什么，免得混进卡片里。
+            if let slot = context.slot { await scheduler.postpone(slot, by: seconds) }
+            return ExternalResult()
         case .mute(let text): return try await mute(text, in: context)
         case .unmute(let text): return try await unmute(text, in: context)
         case .listQuiet: return .line(await quiet.current.description)
@@ -208,6 +216,9 @@ public actor ToolService {
         case .unmute(let text):
             rehearsal.note("结束免打扰：\(text.isEmpty ? "全部" : text)")
             return .line("免打扰结束了。")
+        case .next(let seconds):
+            rehearsal.note("定时运行时，下一次推迟到 \(ScheduleParser.describe(seconds: seconds)) 以后。别的方式运行时没有作用")
+            return ExternalResult()
         case .run, .ai, .forgetChat, .commands, .listQuiet, .checkQuiet, .agent: return nil
         }
     }

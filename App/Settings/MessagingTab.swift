@@ -114,7 +114,7 @@ private struct ContactSection: View {
 
     private func note(_ script: String) -> String? {
         if LibraryScript.named(script)?.isDangerous ?? false { return "能在这台 Mac 上执行任何命令，只给你自己用" }
-        return model.settings[script: script].isEnabled ? nil : "现在停用着"
+        return model.settings[script: script].isEnabled ? nil : "现在关着"
     }
 
     private func isAllowed(_ script: String) -> Bool { model.settings[script: script].message?.allowed.contains(contact.id) ?? false }

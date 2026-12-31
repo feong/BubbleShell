@@ -90,7 +90,6 @@ final class RunTests: XCTestCase {
         let schedule = ScriptSchedule(spec: .every(seconds: 3600))
         let harness = try harness {
             $0[script: "a.sh"].asksFirst = true
-            $0[script: "a.sh"].report = .always
             $0[script: "a.sh"].schedules = [schedule]
             $0.allow([Harness.friend], "a.sh")
         }
@@ -128,7 +127,7 @@ final class RunTests: XCTestCase {
 
     // MARK: 定时
 
-    func testScheduledResultsAreReportedAsChosen() async throws {
+    func testOnlyFailedSchedulesAreReported() async throws {
         let schedule = ScriptSchedule(spec: .every(seconds: 60), arguments: ["x y"])
         let harness = try harness { $0[script: "a.sh"].schedules = [schedule] }
         await harness.core.update(harness.settingsForTests { $0[script: "a.sh"].schedules = [schedule] })
@@ -138,7 +137,7 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(request?.environment?["BUBBLE_RUN"], "schedule")
         var texts = await harness.sender.texts
         XCTAssertEqual(texts, [])
-        // 默认只在失败时说。
+        // 成功的由脚本自己发，失败了脚本说不了，由 app 来说。
         await harness.runner.setResult(ProcessResult(exitCode: 1, output: "", errorOutput: "坏了"))
         await harness.core.runNow(schedule, of: "a.sh")
         texts = await harness.sender.texts
@@ -150,6 +149,34 @@ final class RunTests: XCTestCase {
         let missed = await harness.core.history.runs(of: "a.sh").first
         XCTAssertEqual(missed?.outcome, .stopped)
         XCTAssertTrue(missed?.output?.contains("错过") ?? false)
+    }
+
+    /// 一分钟一次的一直失败，不会每分钟都发一条。
+    func testRepeatedFailuresAreReportedOnceInAWhile() async throws {
+        let schedule = ScriptSchedule(spec: .every(seconds: 60))
+        let harness = try harness { $0[script: "a.sh"].schedules = [schedule] }
+        await harness.core.scheduler.update(harness.settingsForTests { $0[script: "a.sh"].schedules = [schedule] })
+        await harness.runner.setResult(ProcessResult(exitCode: 1, output: "坏了"))
+        let start = Date().addingTimeInterval(61)
+        func run(after seconds: Int) async -> Int {
+            for task in await harness.core.runDue(now: start.addingTimeInterval(TimeInterval(seconds))) { await task.value }
+            return await harness.sender.sent.count
+        }
+        var counts: [Int] = []
+        for minute in 0..<5 { counts.append(await run(after: minute * 60)) }
+        XCTAssertEqual(counts, [1, 1, 1, 1, 1])
+        // 好了一次，再坏就是新的一次。
+        await harness.runner.setResult(ProcessResult(exitCode: 0, output: "好"))
+        let fine = await run(after: 300)
+        await harness.runner.setResult(ProcessResult(exitCode: 1, output: "又坏了"))
+        let again = await run(after: 360)
+        XCTAssertEqual([fine, again], [1, 2])
+        // 过了半天还是坏的，再说一次。
+        var total = 0
+        for minute in stride(from: 7, to: 727, by: 4) { total = await run(after: minute * 60) }
+        XCTAssertEqual(total, 2)
+        total = await run(after: 727 * 60)
+        XCTAssertEqual(total, 3)
     }
 
     func testSlowScheduleIsNotStartedTwiceAndLimitsHold() async throws {
@@ -179,6 +206,38 @@ final class RunTests: XCTestCase {
     }
 
     // MARK: 面板和试运行
+
+    /// 自己点的、定时的、收到消息的，输出了卡片就上面板。试运行、快捷指令、别的脚本和给了参数的都不算。
+    func testCardsGoToThePanelOnlyFromProperRuns() async throws {
+        let harness = try harness { $0.allow([Harness.owner], "消息.sh") }
+        for name in ["手动.sh", "定时.sh", "试.sh", "外面.sh", "里面.sh", "参数.sh", "没成.sh", "文字.sh"] { try harness.add(name) }
+        try harness.add("消息.sh", command: "看")
+        try harness.add("默认.sh", "# x\n# @param n number 几？ default=3\n")
+        let names = PanelNames()
+        await harness.core.panel.setNewcomer { name in Task { await names.add(name) } }
+        await harness.runner.setResult(ProcessResult(exitCode: 0, output: "{\"items\": [\"好\"]}\n"))
+        func run(_ name: String, _ origin: RunRecord.Origin, _ arguments: [String] = [], draft: Data? = nil) async {
+            _ = await harness.core.runs.run(.init(script: name, arguments: arguments, origin: origin, draft: draft))
+        }
+        await run("手动.sh", .manual)
+        await run("定时.sh", .schedule)
+        await run("试.sh", .trial, draft: Data("#!/bin/bash\n".utf8))
+        await run("外面.sh", .external)
+        await run("里面.sh", .script)
+        await run("参数.sh", .manual, ["x"])
+        await run("默认.sh", .manual)
+        await harness.receive("看")
+        await harness.runner.setResult(ProcessResult(exitCode: 1, output: "{\"items\": [\"好\"]}"))
+        await run("没成.sh", .manual)
+        await harness.runner.setResult(ProcessResult(exitCode: 0, output: "好"))
+        await run("文字.sh", .manual)
+        try await waitUntil { await names.all.count >= 4 }
+        let all = await names.all
+        XCTAssertEqual(all, ["定时.sh", "手动.sh", "消息.sh", "默认.sh"].reduce(into: Set()) { $0.insert($1) })
+        // 回给 iPhone 的照旧是文字。
+        let reply = await harness.sender.texts.last
+        XCTAssertEqual(reply, "好")
+    }
 
     func testPanelRunsStayOutOfHistory() async throws {
         let harness = try harness()
@@ -232,4 +291,9 @@ extension Harness {
         change(&settings)
         return settings
     }
+}
+
+private actor PanelNames {
+    private(set) var all: Set<String> = []
+    func add(_ name: String) { all.insert(name) }
 }

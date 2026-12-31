@@ -8,11 +8,20 @@ struct ScriptsPage: View {
     @State private var isImporting = false
     @State private var search = ""
 
-    private var shown: [ScriptInfo] {
-        let words = search.split(whereSeparator: \.isWhitespace)
+    private var words: [Substring] { search.split(whereSeparator: \.isWhitespace) }
+
+    private func isOn(_ script: ScriptInfo) -> Bool { model.settings[script: script.fileName].isEnabled }
+
+    private var found: [ScriptInfo] {
+        let words = self.words
         return model.scripts.filter { script in
             words.allSatisfy { script.fileName.localizedCaseInsensitiveContains($0) || script.summary.localizedCaseInsensitiveContains($0) }
         }
+    }
+
+    /// 平常只列开着的。选中的那个刚关掉时先留着，换到别的脚本再收起来，点错了能马上开回来。
+    private var shown: [ScriptInfo] {
+        model.showsAllScripts ? model.scripts : model.scripts.filter { isOn($0) || $0.fileName == model.selectedScript }
     }
 
     private var selected: ScriptInfo? { model.scripts.first { $0.fileName == model.selectedScript } }
@@ -57,18 +66,35 @@ struct ScriptsPage: View {
         }
         .onAppear {
             model.refreshScripts()
-            if selected == nil { model.selectedScript = model.scripts.first?.fileName }
+            if selected == nil { model.selectedScript = (model.scripts.first(where: isOn) ?? model.scripts.first)?.fileName }
         }
     }
 
     private var list: some View {
         VStack(spacing: 0) {
-            TextField("搜索", text: $search)
-                .textFieldStyle(.roundedBorder)
-                .padding(10)
+            VStack(spacing: 8) {
+                TextField("搜索", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("scripts.search")
+                Picker("显示哪些", selection: $model.showsAllScripts) {
+                    Text("仅开启").tag(false)
+                    Text("全部").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fillsWidth()
+                .accessibilityIdentifier("scripts.filter")
+            }
+            .padding(10)
             List(selection: $model.selectedScript) {
-                ForEach(shown) { script in
-                    ScriptRow(script: script).tag(script.fileName)
+                if words.isEmpty {
+                    rows(shown)
+                    if shown.count < model.scripts.count { others }
+                } else {
+                    // 搜索时两种都找，没开启的另放一组。
+                    rows(found.filter(isOn))
+                    let off = found.filter { !isOn($0) }
+                    if !off.isEmpty { Section("没开启的") { rows(off) } }
                 }
             }
             .overlay {
@@ -77,11 +103,28 @@ struct ScriptsPage: View {
                         Text("还没有脚本").foregroundStyle(.secondary)
                         Button("新建脚本…") { model.askForNewScript(.plain) }
                     }
-                } else if shown.isEmpty {
+                } else if !words.isEmpty, found.isEmpty {
                     Text("没有符合的脚本").foregroundStyle(.secondary)
                 }
             }
         }
+    }
+
+    private func rows(_ scripts: [ScriptInfo]) -> some View {
+        ForEach(scripts) { ScriptRow(script: $0).tag($0.fileName) }
+    }
+
+    /// 写在最下面，免得以为脚本丢了。
+    private var others: some View {
+        VStack(spacing: 3) {
+            Text("还有 \(model.scripts.count - shown.count) 个没开启").foregroundStyle(.secondary)
+            Button("显示全部") { model.showsAllScripts = true }.buttonStyle(.link)
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .listRowSeparator(.hidden)
+        .selectionDisabled()
     }
 }
 
@@ -95,27 +138,28 @@ private struct ScriptRow: View {
 
     /// 收 iMessage 但是没有哪条消息能运行它，或者有命令归了别的脚本。
     private var conflict: String? {
-        guard settings.isEnabled, let message = settings.message else { return nil }
+        guard settings.isEnabled else { return nil }
+        if let old = settings.oldReport { return old == .always ? "定时成功时不再发结果" : "定时失败时会发消息" }
+        guard let message = settings.message else { return nil }
         if !message.oldKeywords.isEmpty { return "不再认关键词，要改用命令" }
         guard !message.allowed.isEmpty else { return nil }
         let table = model.commandTable
-        if let command = script.commands.first(where: { table.occupant(of: $0, besides: script.fileName) != nil }) { return "命令“\(command)”重复了" }
+        if let word = script.words.first(where: { table.occupant(of: $0, besides: script.fileName) != nil }) { return "命令“\(word)”重复了" }
         return script.takesAnything && table.fallbackOccupant(besides: script.fileName) != nil ? "已经有脚本接其他所有消息了" : nil
     }
 
     /// 什么时候运行：定时、消息、面板，都没有就是手动。
     private var subtitle: String {
-        guard settings.isEnabled else { return "已停用" }
+        guard settings.isEnabled else { return "已关掉" }
         if missing > 0 { return "还有 \(missing) 项设置没填" }
         if let conflict { return conflict }
-        var parts = settings.schedules.filter { !$0.isPaused }.prefix(1).map(\.spec.summary)
+        var parts = settings.schedules.filter { !$0.isPaused }.prefix(1).map(\.spec.brief)
         if settings.message != nil {
-            if let command = script.commands.first { parts.append("命令“\(command)”") } else if script.takesAnything { parts.append("其他所有消息") }
+            if let word = script.words.first { parts.append("命令“\(word)”") } else if script.takesAnything { parts.append("其他所有消息") }
         }
-        if let card = model.panelCards.first(where: { $0.id == script.fileName }) {
+        if let card = model.shownCards.first(where: { $0.id == script.fileName }) {
             parts.append("面板")
-            let interval = card.item.interval.map(TimeInterval.init) ?? card.card?.refresh ?? 0
-            if interval > 0 { parts.append("每 \(ScheduleParser.describe(seconds: Int(interval)))") }
+            if let interval = card.card?.refresh { parts.append("每 \(ScheduleParser.describe(seconds: Int(interval)))") }
         }
         return parts.isEmpty ? "手动运行" : parts.joined(separator: " · ")
     }
@@ -162,5 +206,16 @@ struct OutcomeIcon: View {
         case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).help("失败")
         case .stopped: Image(systemName: "minus.circle").foregroundStyle(.secondary).help("没有跑完")
         }
+    }
+}
+
+private extension View {
+    /// macOS 26 的分段按钮默认只有字那么宽，和上面的搜索框对不齐。
+    @ViewBuilder func fillsWidth() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) { buttonSizing(.flexible) } else { self }
+        #else
+        self
+        #endif
     }
 }

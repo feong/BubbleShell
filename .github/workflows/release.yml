@@ -102,6 +102,9 @@ jobs:
       - name: 走一遍脚本声明的 iMessage 命令
         run: ./scripts/command-test.sh "$RUNNER_TEMP/screenshots"
 
+      - name: 走一遍推迟定时、列表筛选和面板
+        run: ./scripts/trigger-test.sh "$RUNNER_TEMP/screenshots"
+
       - name: 走一遍授权引导
         run: ./scripts/guide-test.sh "$RUNNER_TEMP/screenshots"
 

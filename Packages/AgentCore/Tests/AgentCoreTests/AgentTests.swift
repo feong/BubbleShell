@@ -383,6 +383,7 @@ final class AgentTests: XCTestCase {
         for variable in try all(#"(BUBBLE_[A-Z]+)"#) { XCTAssertTrue(code.contains("\"\(variable)\""), variable) }
 
         for line in try all(#"^\s*#+ @param (.+)$"#) { XCTAssertNoThrow(try ScriptParameter.parse(line), line) }
+        for line in try all(#"^\s*#+ @command (.+)$"#) { XCTAssertNoThrow(try ScriptCommand.parse(line, existing: []), line) }
         let cards = try all(#"^(\{"type".+\})$"#).filter { !$0.contains("…") }
         XCTAssertGreaterThan(cards.count, 10)
         for text in cards { XCTAssertEqual(try CardParser.parse(text).problems, [], text) }

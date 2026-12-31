@@ -26,6 +26,8 @@ final class AppModel: ObservableObject {
     }
 
     // 主窗口
+    /// 脚本列表里连关掉的一起显示。
+    @Published var showsAllScripts = false
     @Published var page: Page? = .panel
     @Published var selectedScript: String?
     /// 对话页上选中的人。
@@ -52,7 +54,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var questions: [Question] = []
     @Published private(set) var reminders: [Reminder] = []
     @Published private(set) var quiet = QuietState()
-    @Published private(set) var nextRuns: [UUID: Date] = [:]
+    @Published private(set) var nextRuns: [UUID: NextRun] = [:]
     /// 历史有变化就加一，显示历史的地方据此刷新。
     @Published private(set) var historyRevision = 0
 
@@ -149,7 +151,7 @@ final class AppModel: ObservableObject {
         hasStarted = true
         updateSleepAssertion()
         refreshScripts()
-        upgradeCommands()
+        upgradeScripts()
         readSecretsEarly()
         watchMainWindow()
         if settings.messaging.isReceiving, settings.messaging.opensMessagesAtLaunch { openMessagesInBackground() }
@@ -180,6 +182,7 @@ final class AppModel: ObservableObject {
         await core.messages.setObserver { status in Task { @MainActor in AppModel.shared.receivingChanged(status) } }
         await core.runs.setObserver { active in Task { @MainActor in AppModel.shared.active = active } }
         await core.panel.setObserver { cards in Task { @MainActor in AppModel.shared.panelCards = cards } }
+        await core.panel.setNewcomer { script in Task { @MainActor in AppModel.shared.settings.addToPanel(script) } }
         await core.scheduler.setObserver { next in Task { @MainActor in AppModel.shared.nextRuns = next } }
         await core.reminders.setObserver { reminders in Task { @MainActor in AppModel.shared.reminders = reminders } }
         await core.desk.setObserver { script in Task { @MainActor in AppModel.shared.scriptChanged(script) } }
@@ -379,15 +382,17 @@ final class AppModel: ObservableObject {
         if table != commandTable { commandTable = table }
     }
 
-    /// 从 0.4.0 更新后第一次打开：命令以前填在设置里，现在写进脚本。改之前的内容留在历史里。
-    private func upgradeCommands() {
+    /// 更新后第一次打开。改之前的内容留在历史里。
+    private func upgradeScripts() {
         var new = settings
+        // 0.4.0 以前命令填在设置里，现在写进脚本。
         let move = new.moveCommands(into: core.library)
-        guard new != settings || !move.failures.isEmpty else { return }
+        let edits = move.edits + LibraryScript.updateUnchanged(in: core.library)
+        guard new != settings || !edits.isEmpty || !move.failures.isEmpty else { return }
         settings = new
         save()
         refreshScripts()
-        Task { for edit in move.edits { await history.noteEdit(of: edit.script, by: ScriptEdit.update, previous: edit.previous) } }
+        Task { for edit in edits { await history.noteEdit(of: edit.script, by: ScriptEdit.update, previous: edit.previous) } }
         if !move.failures.isEmpty {
             alertMessage = "这几个脚本的 iMessage 命令没能写进文件，暂时用不了：\(move.failures.joined(separator: "、"))。请点“编辑”，在开头加一行“# @command 名字”。"
         }
@@ -396,7 +401,7 @@ final class AppModel: ObservableObject {
     /// AI 新建或改了脚本。
     private func scriptChanged(_ script: String) {
         refreshScripts()
-        if settings.isOnPanel(script) { refreshCard(script) }
+        if settings.isShownOnPanel(script) { refreshCard(script) }
     }
 
     func isRunning(_ script: String) -> Bool { active.contains { $0.script == script } }
@@ -431,6 +436,9 @@ final class AppModel: ObservableObject {
             await core.runNow(schedule, of: script)
         }
     }
+
+    /// 脚本推迟了的，回到原来的时间。
+    func cancelPostponement(of schedule: ScriptSchedule) { Task { await core.scheduler.cancelPostponement(of: schedule.id) } }
 
     func dropResult(of script: String) { results[script] = nil }
 

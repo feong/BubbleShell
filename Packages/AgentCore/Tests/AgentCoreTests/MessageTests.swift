@@ -8,7 +8,7 @@ final class MessageRouterTests: XCTestCase {
         let scripts = list.map { item in
             settings[script: item.name].message = MessageTrigger(allowed: [Harness.owner.id])
             return ScriptInfo(
-                fileName: item.name, summary: "", url: URL(fileURLWithPath: "/\(item.name)"), commands: item.commands, takesAnything: item.takesAnything
+                fileName: item.name, summary: "", url: URL(fileURLWithPath: "/\(item.name)"), commands: item.commands.map { ScriptCommand($0) }, takesAnything: item.takesAnything
             )
         }
         return CommandTable(scripts: scripts, settings: settings)

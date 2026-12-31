@@ -3,7 +3,7 @@ import Foundation
 /// 收到消息时，哪条命令归哪个脚本。命令写在脚本里，在整个 app 里不能重复：几个脚本写了同一条时，先用上的响应，后来的排在后面等。
 public struct CommandTable: Equatable, Sendable {
     public struct Command: Equatable, Sendable {
-        /// 脚本里写的样子。
+        /// 脚本里写的样子，也可能是别名。
         public var word: String
         public var script: String
     }
@@ -22,7 +22,7 @@ public struct CommandTable: Equatable, Sendable {
             let options = settings[script: script.fileName]
             // 没有允许任何人用的，响应不了，也不占着命令。
             guard options.isEnabled, options.message?.allowed.isEmpty == false else { continue }
-            for word in script.commands { waiting[Self.key(word), default: []].append(script.fileName) }
+            for word in script.words { waiting[Self.key(word), default: []].append(script.fileName) }
             if script.takesAnything { waiting[Self.anything, default: []].append(script.fileName) }
         }
         for (key, names) in waiting {
@@ -31,7 +31,7 @@ public struct CommandTable: Equatable, Sendable {
             order[key] = known + names.filter { !known.contains($0) }
         }
         for script in scripts {
-            commands += script.commands.filter { order[Self.key($0)]?.first == script.fileName }.map { Command(word: $0, script: script.fileName) }
+            commands += script.words.filter { order[Self.key($0)]?.first == script.fileName }.map { Command(word: $0, script: script.fileName) }
         }
     }
 
@@ -51,22 +51,9 @@ public struct CommandTable: Equatable, Sendable {
 
     private func first(_ key: String, besides script: String) -> String? { order[key]?.first.flatMap { $0 == script ? nil : $0 } }
 
-    private static func key(_ word: some StringProtocol) -> String { MessageRouter.normalize(word) }
+    private static func key(_ word: some StringProtocol) -> String { ScriptCommand.key(word) }
 
     // MARK: 声明
-
-    /// 说这些是要看长回复剩下的部分，不能给脚本用。
-    private static let reserved: Set<String> = ["更多", "more"]
-
-    /// 读 @command 后面的内容：一个词，前面的斜杠可写可不写。existing 是这个脚本已经声明的。
-    static func parse(_ line: String, existing: [String]) throws -> String {
-        let words = line.split { $0.isWhitespace || "、，,".contains($0) }
-        guard let first = words.first, !key(first).isEmpty else { throw ReasonError("没写是什么命令") }
-        guard words.count == 1 else { throw ReasonError("命令只能是一个词，一行写一个，几个就写几行") }
-        guard !reserved.contains(key(first)) else { throw ReasonError("“\(first)”是 BubbleShell 自己要用的，换一个") }
-        guard !existing.contains(where: { key($0) == key(first) }) else { throw ReasonError("命令“\(first)”写了两次") }
-        return first.first == "/" || first.first == "／" ? String(first.dropFirst()) : String(first)
-    }
 
     /// 在脚本开头加上声明，跟在说明后面，一行一个。
     static func declare(_ declarations: [String], in text: String, fileExtension: String) -> String {
@@ -106,9 +93,12 @@ extension AppSettings {
         let library = Dictionary(library.list().map { ($0.fileName, $0) }, uniquingKeysWith: { first, _ in first })
         for (name, options) in scripts.sorted(by: { $0.key < $1.key }) {
             guard let old = options.message, old.takesAnything || !old.oldCommands.isEmpty else { continue }
-            var words: [String] = []
-            for word in old.oldCommands { if let word = try? CommandTable.parse(word, existing: words) { words.append(word) } }
-            let declarations = words.map { "@command \($0)" } + (old.takesAnything ? ["@anything"] : [])
+            var commands: [ScriptCommand] = []
+            // 那时命令只能是一个词。
+            for word in old.oldCommands where !word.contains(where: \.isWhitespace) {
+                if let command = try? ScriptCommand.parse(word, existing: commands) { commands.append(command) }
+            }
+            let declarations = commands.map { "@command \($0.word)" } + (old.takesAnything ? ["@anything"] : [])
             if let script = library[name], script.commands.isEmpty, !script.takesAnything, !declarations.isEmpty {
                 do {
                     var document = try ScriptDocument(opening: script.url)

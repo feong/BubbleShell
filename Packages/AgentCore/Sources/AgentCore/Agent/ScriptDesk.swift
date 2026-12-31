@@ -94,12 +94,19 @@ public actor ScriptDesk {
         return "\(item.setting.name)（\(kind)，\(state)）"
     }
 
+    private static func describe(_ command: ScriptCommand) -> String {
+        let name = [command.subcommand ?? "", command.arguments].filter { !$0.isEmpty }.joined(separator: " ")
+        return name + (command.aliases.isEmpty ? "" : "，也叫 \(command.aliases.joined(separator: "/"))") + (command.summary.isEmpty ? "" : "，\(command.summary)")
+    }
+
     /// 声明了收到什么消息时运行，有没有被别的脚本先用。
     private func commands(of script: ScriptInfo) -> String? {
         guard !script.commands.isEmpty || script.takesAnything else { return nil }
         let table = CommandTable(scripts: library.list(), settings: settings)
-        var words = script.commands.map { word in
-            table.occupant(of: word, besides: script.fileName).map { "\(word)（“\($0)”先用了，收到时不会运行这个脚本，换一个名字）" } ?? word
+        var words = script.words.map { word in
+            if let occupant = table.occupant(of: word, besides: script.fileName) { return "\(word)（“\(occupant)”先用了，收到时不会运行这个脚本，换一个名字）" }
+            let more = script.commands(under: word).filter { $0.subcommand != nil }.map(Self.describe)
+            return more.isEmpty ? word : "\(word)（子命令：\(more.joined(separator: "，"))）"
         }
         if script.takesAnything {
             words.append("其他所有消息" + (table.fallbackOccupant(besides: script.fileName).map { "（已经归“\($0)”，不会交给这个脚本）" } ?? ""))
@@ -113,9 +120,9 @@ public actor ScriptDesk {
         let schedules = options.schedules.filter { !$0.isPaused }.map(\.spec.summary)
         var uses = schedules.isEmpty ? [] : ["定时（\(schedules.joined(separator: "、"))）"]
         if options.message != nil, !script.commands.isEmpty || script.takesAnything { uses.append("收到消息时") }
-        if settings.isOnPanel(script.fileName) { uses.append("在面板上刷新时") }
+        if settings.isShownOnPanel(script.fileName) { uses.append("在面板上刷新时") }
         guard !uses.isEmpty else { return nil }
-        return "会自动运行：" + uses.joined(separator: "、") + (options.isEnabled ? "" : "，但现在停用了")
+        return "会自动运行：" + uses.joined(separator: "、") + (options.isEnabled ? "" : "，但现在关掉了")
     }
 
     private func read(_ name: String) throws -> String {

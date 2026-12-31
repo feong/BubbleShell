@@ -190,6 +190,21 @@ struct SecretSheet: View {
     }
 }
 
+/// 只有开关本身，名字写在别处。放在一行里面的开关，系统不会自己给它“按一下”这个动作，旁白和自动化就按不动，这里补上。
+struct Switch: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Toggle(title, isOn: $isOn)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .accessibilityAction { if isEnabled { isOn.toggle() } }
+    }
+}
+
 /// 文字旁边的小标签。
 struct SmallTag: View {
     let text: String

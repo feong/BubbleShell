@@ -33,6 +33,11 @@ public struct CardParser {
         return card
     }
 
+    /// 是不是写好的一张卡片，至少有一个认得的组件。别的 JSON 不算。
+    static func recognizes(_ output: String) -> Bool {
+        cardIfPresent(in: output)?.items.contains { if case .problem = $0 { return false } else { return true } } ?? false
+    }
+
     private static func object(from text: String) throws -> [String: Any] {
         do {
             guard let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {

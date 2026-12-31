@@ -237,6 +237,36 @@ final class ToolTests: XCTestCase {
         XCTAssertEqual(texts, ["提醒：关火"])
     }
 
+    // MARK: 推迟下一次
+
+    func testNextPostponesTheSchedule() async throws {
+        let schedule = ScriptSchedule(spec: .every(seconds: 60))
+        var settings = Harness.settings
+        settings.general.timeoutSeconds = 20
+        settings[script: "a.sh"].schedules = [schedule]
+        try harness.add("a.sh", "#!/bin/bash\nbubble next 5m && echo \"$BUBBLE_RUN\"\n", permissions: 0o755)
+        await harness.core.update(settings)
+        let first = await harness.core.scheduler.nextRuns[schedule.id]
+        let planned = try XCTUnwrap(first).date
+        for task in await harness.core.runDue(now: planned) { await task.value }
+        let postponed = NextRun(planned.addingTimeInterval(300), original: planned.addingTimeInterval(60))
+        var next = await harness.core.scheduler.nextRuns[schedule.id]
+        XCTAssertEqual(next, postponed)
+        // 什么都不打印，免得混进脚本的输出里。
+        let record = await harness.core.history.runs(of: "a.sh").first
+        XCTAssertEqual(record?.output, "schedule")
+
+        // 别的方式运行的没有下一次可推，不报错，也不影响定时。
+        let manual = try await run("bubble next 1小时 && echo 好")
+        XCTAssertEqual(manual.output, "好\n")
+        await harness.core.runNow(schedule, of: "a.sh")
+        next = await harness.core.scheduler.nextRuns[schedule.id]
+        XCTAssertEqual(next, postponed)
+        let bad = try await run("bubble next || bubble next 明天")
+        XCTAssertEqual(bad.exitCode, 1)
+        XCTAssertTrue(bad.errorOutput.contains("例如 bubble next 5m"), bad.errorOutput)
+    }
+
     func testCommandsAreListedForTheSender() async throws {
         try harness.add("a.sh", "#!/bin/bash\n# 看能用什么\nbubble commands\n", command: "a", permissions: 0o755)
         await harness.receive("a", from: Harness.friend)
@@ -267,7 +297,7 @@ final class ToolTests: XCTestCase {
         await harness.core.update(settings)
         let disabled = try await outside(["run", "b", "1"])
         XCTAssertEqual(disabled.exitCode, ExternalResult.couldNotRun)
-        XCTAssertTrue(disabled.errorOutput.contains("已经停用"))
+        XCTAssertTrue(disabled.errorOutput.contains("已经关掉了"))
         let list = try await outside(["scripts"])
         XCTAssertEqual(list.output, "a.sh\nb.sh\n")
         let mode = try FileManager.default.attributesOfItem(atPath: harness.paths.socketFile.path)[.posixPermissions] as? NSNumber

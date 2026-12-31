@@ -14,12 +14,16 @@ struct ScheduleRow: View {
                 HStack(spacing: 6) {
                     Text(schedule.spec.summary)
                     if let followed { SmallTag(text: "跟着“\(followed.question)”", image: "link", color: .blue) }
+                    if next?.original != nil { SmallTag(text: "脚本推迟了", image: "clock", color: .blue) }
                 }
                 Text(note).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
             Menu {
                 Button("现在运行") { model.runNow(schedule, of: script) }
+                if let original = next?.original {
+                    Button("取消推迟，回到 \(time(original))") { model.cancelPostponement(of: schedule) }
+                }
                 Button("修改…") { model.scriptSheet = .schedule(script: script, schedule) }
                 Divider()
                 Button("删除", role: .destructive) { model.settings[script: script].schedules.removeAll { $0.id == schedule.id } }
@@ -29,8 +33,16 @@ struct ScheduleRow: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            Toggle("", isOn: Binding(get: { !schedule.isPaused }, set: setOn)).labelsHidden()
+            .accessibilityIdentifier("schedule.menu")
+            Switch(title: "这条定时", isOn: Binding(get: { !schedule.isPaused }, set: setOn))
         }
+    }
+
+    private var next: NextRun? { schedule.isPaused ? nil : model.nextRuns[schedule.id] }
+
+    /// 今天的只写几点。
+    private func time(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? date.formatted(.dateTime.hour().minute()) : ScheduleParser.format(date)
     }
 
     private var followed: ScriptSetting? {
@@ -46,8 +58,9 @@ struct ScheduleRow: View {
         var parts: [String] = []
         if schedule.isPaused {
             parts.append("已暂停")
-        } else if let next = model.nextRuns[schedule.id] {
-            parts.append("下次 \(ScheduleParser.format(next))")
+        } else if let next {
+            parts.append("下次 \(time(next.date))")
+            if let original = next.original { parts.append("原来是 \(time(original))") }
         } else if case .once = schedule.spec {
             parts.append("已经过了")
         } else {

@@ -1,21 +1,9 @@
 import Foundation
 
-/// 每个脚本自己的设置：什么时候自动运行，运行前问不问，结果告诉谁。
+/// 每个脚本自己的设置：什么时候自动运行，运行前问不问。
 public struct ScriptSettings: Codable, Equatable, Sendable {
-    /// 定时运行的结果发不发到你的 iPhone。
-    public enum Report: String, Codable, CaseIterable, Identifiable, Sendable {
-        case never, failures, always
-
-        public var id: String { rawValue }
-
-        public var title: String {
-            switch self {
-            case .never: return "不发"
-            case .failures: return "只在失败时发"
-            case .always: return "每次都发"
-            }
-        }
-    }
+    /// 0.5.0 以前，定时的结果发不发可以选。现在只在失败时发，选过别的要说一次。
+    public enum OldReport: String, Codable, Sendable { case never, always }
 
     /// 关掉后，定时、消息和面板都不会运行它，自己点运行还可以。
     public var isEnabled = true
@@ -24,7 +12,7 @@ public struct ScriptSettings: Codable, Equatable, Sendable {
     public var message: MessageTrigger?
     /// 自动运行前先问一声。自己点运行时不问，因为那本来就是你要运行。
     public var asksFirst = false
-    public var report = Report.failures
+    public var oldReport: OldReport?
     /// 最长运行多少秒，0 表示不限，nil 表示按"通用"里的设置。
     public var timeoutSeconds: Int?
     /// 在界面上填的设置项，按名字存。用默认值的不存。
@@ -34,7 +22,7 @@ public struct ScriptSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case isEnabled, schedules, message, asksFirst, report, timeoutSeconds, values, secrets }
+    enum CodingKeys: String, CodingKey { case isEnabled, schedules, message, asksFirst, oldReport, report, timeoutSeconds, values, secrets }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -42,10 +30,24 @@ public struct ScriptSettings: Codable, Equatable, Sendable {
         schedules = try c.value(.schedules, or: schedules)
         message = try c.decodeIfPresent(MessageTrigger.self, forKey: .message)
         asksFirst = try c.value(.asksFirst, or: asksFirst)
-        report = try c.value(.report, or: report)
+        oldReport = try c.decodeIfPresent(OldReport.self, forKey: .oldReport)
+        // 没有定时的，这一项本来就没有用上。
+        if !schedules.isEmpty, let report = try c.decodeIfPresent(String.self, forKey: .report) { oldReport = OldReport(rawValue: report) }
         timeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .timeoutSeconds)
         values = try c.value(.values, or: values)
         secrets = try c.value(.secrets, or: secrets)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(isEnabled, forKey: .isEnabled)
+        try c.encode(schedules, forKey: .schedules)
+        try c.encodeIfPresent(message, forKey: .message)
+        try c.encode(asksFirst, forKey: .asksFirst)
+        try c.encodeIfPresent(oldReport, forKey: .oldReport)
+        try c.encodeIfPresent(timeoutSeconds, forKey: .timeoutSeconds)
+        try c.encode(values, forKey: .values)
+        try c.encode(secrets, forKey: .secrets)
     }
 }
 

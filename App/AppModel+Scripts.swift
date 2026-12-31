@@ -37,7 +37,6 @@ extension AppModel {
             let url = try core.library.create(named: name, content: kind == .card ? LibraryScript.cardTemplate : nil)
             refreshScripts()
             showScript(url.lastPathComponent)
-            if kind == .card { settings.setOnPanel(url.lastPathComponent, true) }
             editScript(url.lastPathComponent)
             return nil
         } catch {
@@ -115,12 +114,13 @@ extension AppModel {
 
     // MARK: 自带的脚本
 
-    /// 放一份进来。已经有同名的就不动它。
+    /// 放一份进来。已经有同名的就不动它。画卡片的顺手运行一次，卡片就上了面板。
     @discardableResult
-    func add(_ item: LibraryScript, toPanel: Bool = false) -> Bool {
+    func add(_ item: LibraryScript) -> Bool {
         refreshScripts()
+        let isNew = !scripts.contains { $0.fileName == item.fileName }
         do {
-            if !scripts.contains(where: { $0.fileName == item.fileName }) {
+            if isNew {
                 try core.library.create(named: item.fileName, content: item.content())
                 settings[script: item.fileName] = item.settings(owner: settings.owner)
                 if item == .chat { settings[script: item.fileName].isEnabled = settings.llm.isEnabled }
@@ -130,8 +130,17 @@ extension AppModel {
             return false
         }
         refreshScripts()
-        if toPanel { settings.setOnPanel(item.fileName, true) }
+        if isNew, item.group == .panel { run(item.fileName, arguments: []) }
         return true
+    }
+
+    /// 从空着的面板上点的：没有就放进来，隐藏了就放回来，不然运行一次，卡片就出来了。
+    func showCard(of item: LibraryScript) {
+        let isNew = !scripts.contains { $0.fileName == item.fileName }
+        guard add(item), !isNew else { return }
+        settings[script: item.fileName].isEnabled = true
+        settings.setHidden(item.fileName, false)
+        if !settings.isShownOnPanel(item.fileName) { run(item.fileName, arguments: []) }
     }
 
     /// 第一次打开收 iMessage 时，把自带的命令放进来。已经有的不动。
@@ -161,15 +170,14 @@ extension AppModel {
 
     // MARK: 面板
 
-    func interval(of script: String) -> Binding<Int?> {
-        Binding(
-            get: { self.settings.panel.first { $0.script == script }?.interval },
-            set: { interval in
-                guard let index = self.settings.panel.firstIndex(where: { $0.script == script }) else { return }
-                self.settings.panel[index].interval = interval
-            }
-        )
-    }
+    /// 面板上显示的，和隐藏起来的。
+    var shownCards: [PanelCard] { panelCards.filter { !$0.item.isHidden } }
+    var hiddenCards: [PanelCard] { panelCards.filter(\.item.isHidden) }
+
+    /// 0.5.0 里自己选过刷新间隔的。说一次就不再说。
+    var cardsWithOldIntervals: [String] { settings.panel.filter { $0.hadInterval && !$0.isHidden }.map(\.script) }
+
+    func forgetOldIntervals() { for index in settings.panel.indices { settings.panel[index].hadInterval = false } }
 
     /// 把一张卡片拖到另一张的位置上。
     func moveCard(_ script: String, to target: String) -> Bool {

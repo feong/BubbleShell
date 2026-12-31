@@ -182,25 +182,113 @@ final class PanelCenterTests: XCTestCase {
         XCTAssertNil(card?.problem)
     }
 
-    func testChosenIntervalWinsAndAppliesAtOnce() async {
-        let script = FakeScript([.output("{\"title\": \"a\", \"refresh\": 3600}")])
+    private func card(_ title: String, refresh: Int = 0) -> String {
+        "{\"title\": \"\(title)\", \"refresh\": \(refresh), \"items\": [\"好\"]}"
+    }
+
+    /// 没写 refresh 的不自己刷新，脚本自己运行时才换。
+    func testCardsWithoutRefreshWaitForTheScript() async {
+        let script = FakeScript([.output(card("a"))])
         let center = await panel(script, [PanelItem(script: "a.sh")])
         let start = Date()
         await tick(center, start)
-        await center.setItems([PanelItem(script: "a.sh", interval: 10)])
-        let kept = await center.cards.first?.card?.title
-        XCTAssertEqual(kept, "a")
-        await tick(center, start.addingTimeInterval(12))
-        var runs = await script.runs
-        XCTAssertEqual(runs, 2)
-        // 0 表示只手动刷新。
-        await center.setItems([PanelItem(script: "a.sh", interval: 0)])
         await tick(center, start.addingTimeInterval(100_000))
+        let runs = await script.runs
+        XCTAssertEqual(runs, 1)
+        await center.show(card("b"), of: "a.sh")
+        let title = await center.cards.first?.card?.title
+        XCTAssertEqual(title, "b")
+    }
+
+    /// 自己运行完输出了卡片的，告诉外面一次；放上来以后不用再跑，隐藏着的也记得最新的样子，但不刷新。
+    func testCardsArriveByThemselves() async {
+        let script = FakeScript([.output(card("面板刷的", refresh: 60))])
+        let center = await panel(script, [])
+        let names = Names()
+        await center.setNewcomer { name in Task { await names.add(name) } }
+        let start = Date()
+        await center.show(card("一", refresh: 60), of: "a.sh", now: start)
+        await center.show(card("二", refresh: 60), of: "a.sh", now: start)
+        try? await waitUntil { await names.all.count == 1 }
+        await center.setItems([PanelItem(script: "a.sh")])
+        await tick(center, start.addingTimeInterval(1))
+        var runs = await script.runs
+        XCTAssertEqual(runs, 0)
+        var shown = await center.cards.first
+        XCTAssertEqual(shown?.card?.title, "二")
+
+        await center.setItems([PanelItem(script: "a.sh", isHidden: true)])
+        await tick(center, start.addingTimeInterval(1000))
+        let refused = await center.refresh("a.sh")
+        XCTAssertNil(refused)
+        await center.show(card("三", refresh: 60), of: "a.sh", now: start.addingTimeInterval(1000))
         runs = await script.runs
-        XCTAssertEqual(runs, 2)
-        await center.refresh("a.sh")?.value
-        runs = await script.runs
-        XCTAssertEqual(runs, 3)
+        XCTAssertEqual(runs, 0)
+        shown = await center.cards.first
+        XCTAssertEqual(shown?.card?.title, "三")
+        XCTAssertEqual(shown?.item.isHidden, true)
+        // 放回来，到点了的马上刷新。
+        await center.setItems([PanelItem(script: "a.sh")])
+        await tick(center, start.addingTimeInterval(1061))
+        shown = await center.cards.first
+        XCTAssertEqual(shown?.card?.title, "面板刷的")
+        let all = await names.all
+        XCTAssertEqual(all, ["a.sh"])
+    }
+
+    /// 偶尔一次没输出卡片，留着上一次的，照样到点再来。
+    func testOneOddOutputDoesNotReplaceTheCard() async {
+        let script = FakeScript([.output(card("a", refresh: 60)), .output("今天没有数据"), .output(""), .output(card("b", refresh: 60))])
+        let center = await panel(script, [PanelItem(script: "a.sh")])
+        let start = Date()
+        await tick(center, start)
+        await tick(center, start.addingTimeInterval(61))
+        var shown = await center.cards.first
+        XCTAssertEqual(shown?.card?.title, "a")
+        XCTAssertTrue(shown?.problem?.contains("不是卡片") ?? false)
+        await tick(center, start.addingTimeInterval(122))
+        shown = await center.cards.first
+        XCTAssertEqual(shown?.card?.title, "a")
+        await tick(center, start.addingTimeInterval(183))
+        shown = await center.cards.first
+        XCTAssertEqual(shown?.card?.title, "b")
+        XCTAssertNil(shown?.problem)
+    }
+
+    /// 重开 app，先画上次的；没写 refresh 的不为了画它再跑一次。
+    func testLastCardsAreKeptAcrossRestarts() async {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let items = [PanelItem(script: "静.sh"), PanelItem(script: "动.sh")]
+        let first = PanelCenter(file: file, run: { _ in .failed("不该运行") })
+        await first.setItems(items)
+        let start = Date()
+        await first.show(card("静"), of: "静.sh", now: start)
+        await first.show(card("动", refresh: 60), of: "动.sh", now: start)
+        let script = FakeScript([.output(card("新", refresh: 60))])
+        let second = PanelCenter(file: file, run: { _ in await script.next() })
+        await second.setItems(items)
+        var titles = await second.cards.map { $0.card?.title }
+        XCTAssertEqual(titles, ["静", "动"])
+        await tick(second, start.addingTimeInterval(61))
+        titles = await second.cards.map { $0.card?.title }
+        XCTAssertEqual(titles, ["静", "新"])
+        let runs = await script.runs
+        XCTAssertEqual(runs, 1)
+        // 关掉的还记着，删掉的不留。
+        await second.setItems([], all: ["静.sh"])
+        let third = PanelCenter(file: file, run: { _ in .failed("没有存下来") })
+        await third.setItems(items)
+        titles = await third.cards.map { $0.card?.title }
+        XCTAssertEqual(titles, ["静", nil])
+    }
+
+    func testOnlyRealCardsAreRecognized() {
+        XCTAssertTrue(CardParser.recognizes(card("a")))
+        XCTAssertTrue(CardParser.recognizes("\n{\"type\": \"gauge\", \"value\": 0.5}\n"))
+        for other in ["", "剩余 20 GB", "{}", "{\"title\": \"文章\", \"body\": \"x\"}", "{\"type\": \"user\", \"id\": 3}", "[1, 2]", "{坏的"] {
+            XCTAssertFalse(CardParser.recognizes(other), other)
+        }
     }
 
     func testFailureKeepsTheLastResultAndIsReportedOnce() async {
@@ -282,6 +370,11 @@ final class PanelCenterTests: XCTestCase {
         XCTAssertNil(card?.card)
         XCTAssertEqual(card?.isRunning, false)
     }
+}
+
+private actor Names {
+    private(set) var all: [String] = []
+    func add(_ name: String) { all.append(name) }
 }
 
 actor Counter {

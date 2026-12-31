@@ -207,9 +207,12 @@ public actor MessageCenter {
             return
         }
 
-        let parameters = (try? library.find(match.script))?.parameters ?? []
-        let body = settings.messaging.restoresPunctuation && match.command != nil ? ShellText.undoSmartPunctuation(match.text) : match.text
-        let arguments = match.command == nil ? [body] : MessageRouter.arguments(from: body, for: parameters)
+        let script = try? library.find(match.script)
+        var body = settings.messaging.restoresPunctuation && match.command != nil ? ShellText.undoSmartPunctuation(match.text) : match.text
+        // 发的是别名时，脚本拿到的还是它自己声明的写法。
+        let command = match.command.map { script?.official($0) ?? $0 }
+        if let command { body = script?.official(body, after: command) ?? body }
+        let arguments = command == nil ? [body] : MessageRouter.arguments(from: body, for: script?.parameters ?? [])
         let notice = Task {
             try await Task.sleep(nanoseconds: UInt64(progressDelay * 1_000_000_000))
             let active = await self.runs.active.last(where: { $0.script == match.script && $0.person == contact.name })
@@ -218,7 +221,7 @@ public actor MessageCenter {
         }
         let report = await runs.run(.init(
             script: match.script, arguments: arguments, origin: .message,
-            trigger: .init(contact: contact, message: text, command: match.command, entry: entry)
+            trigger: .init(contact: contact, message: text, command: command, entry: entry)
         ))
         notice.cancel()
         await answer(report, to: contact)
@@ -244,22 +247,67 @@ public actor MessageCenter {
     /// 脚本随时可能在别处改过，所以每次都重新看一遍。
     private var table: CommandTable { CommandTable(scripts: library.list(), settings: settings) }
 
+    /// 帮助里的一行。
+    private struct Line {
+        var word: String
+        var summary: String
+        /// 后面还能跟子命令。
+        var hasMore = false
+
+        var text: String { word + (hasMore ? " …" : "") + (summary.isEmpty ? "" : "：\(summary)") }
+    }
+
+    /// 自带的“帮助”声明的命令。
+    private static let helpWord = "帮助"
+
     /// 这个人能用的命令和说明，最后是接其他话的那一个。
-    private func commands(for contact: Contact) -> [(word: String, summary: String)] {
-        let table = self.table
-        let summaries = Dictionary(library.list().map { ($0.fileName, $0.summary) }, uniquingKeysWith: { first, _ in first })
-        func isAllowed(_ script: String) -> Bool { settings[script: script].message?.allowed.contains(contact.id) ?? false }
+    private func commands(for contact: Contact) -> [Line] {
+        let scripts = library.list()
+        let table = CommandTable(scripts: scripts, settings: settings)
+        let infos = Dictionary(scripts.map { ($0.fileName, $0) }, uniquingKeysWith: { first, _ in first })
         // 一个脚本有几条命令时，只列第一条。
         var listed: Set<String> = []
-        var result = table.commands.filter { isAllowed($0.script) && listed.insert($0.script).inserted }.map { ($0.word, summaries[$0.script] ?? "") }
-        if let fallback = table.fallback, isAllowed(fallback) { result.append(("其他的话", summaries[fallback] ?? "")) }
+        var result = table.commands.filter { isAllowed(contact, $0.script) && listed.insert($0.script).inserted }.map { command in
+            let info = infos[command.script]
+            let hasMore = info?.commands(under: command.word).contains { $0.subcommand != nil } ?? false
+            return Line(word: command.word, summary: info?.summary ?? "", hasMore: hasMore)
+        }
+        if let fallback = table.fallback, isAllowed(contact, fallback) {
+            result.append(Line(word: "其他的话", summary: infos[fallback]?.summary ?? ""))
+        }
         return result
+    }
+
+    private func isAllowed(_ contact: Contact, _ script: String) -> Bool {
+        settings[script: script].message?.allowed.contains(contact.id) ?? false
     }
 
     /// bubble commands 输出的就是它。
     public func commandList(for contact: Contact) -> String {
         let commands = commands(for: contact)
         guard !commands.isEmpty else { return "现在没有你能用的命令。" }
-        return "能用的命令：\n" + commands.map { $0.summary.isEmpty ? $0.word : "\($0.word)：\($0.summary)" }.joined(separator: "\n")
+        var lines = ["能用的命令："] + commands.map(\.text)
+        if let example = commands.first(where: \.hasMore), commands.contains(where: { $0.word == Self.helpWord }) {
+            lines.append("带“…”的后面还能跟别的，例如发“\(Self.helpWord) \(example.word)”看全部用法。")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// bubble commands tv：一条命令的全部用法，包括子命令和别名。
+    public func commandList(for contact: Contact, about text: String) -> String {
+        let word = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix { !$0.isWhitespace })
+        guard let command = table.script(for: word), isAllowed(contact, command.script), let script = try? library.find(command.script) else {
+            return "没有“\(word)”这条命令。" + commandList(for: contact)
+        }
+        let commands = script.commands(under: command.word)
+        let lines = commands.map { command in
+            let head = [command.name, script.arguments(of: command)].filter { !$0.isEmpty }.joined(separator: " ")
+            let summary = command.subcommand == nil ? script.summary : command.summary
+            let aliases = command.aliases.isEmpty ? "" : "（也可以写\(command.aliases.joined(separator: "、"))）"
+            return head + (summary.isEmpty ? "" : "：\(summary)") + aliases
+        }
+        // 没有单独那一条时，先说这个脚本是做什么的。
+        let title = commands.contains { $0.subcommand == nil } || script.summary.isEmpty ? [] : ["\(commands.first?.word ?? word)：\(script.summary)"]
+        return (title + lines).joined(separator: "\n")
     }
 }

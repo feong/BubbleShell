@@ -101,8 +101,18 @@ INSERT INTO events (date, kind, person, text) VALUES (strftime('%s','now') - 600
 SQL
 "$TOOL" run 磁盘提醒
 
-# 脚本页
+# 脚本页：默认只看开着的，没开的写在最下面
 keys 3; sleep 2
+expect - "还有 2 个没开启" "没有说还有几个没开启"
+[[ "$(dump -)" != *"命令.sh"* ]] || fail "没开启的也列出来了"
+press - "显示全部"
+expect - "命令.sh" "点了显示全部，没有列出没开启的"
+shot 3-list-all
+press - "仅开启"
+fill - scripts.search 令
+expect - "没开启的" "搜索时没有找没开启的"
+shot 3-list-search
+fill - scripts.search ""
 pick 脚本 磁盘提醒.sh; shot 3-script
 press - script.schedule; sleep 1; shot 4-schedule
 ui -e 'key code 53'; sleep 1
@@ -110,6 +120,9 @@ ui -e 'key code 53'; sleep 1
 # 运行时提问，在 Mac 上回答
 pick 脚本 备份文件夹.sh
 press - script.run
+expect - "运行“备份文件夹.sh”" "点运行以后没有先填参数"
+shot 5-arguments
+press - arguments.run
 sleep 3
 shot 5-question
 expect 等你回答 "要备份" "没有弹出提问的窗口"

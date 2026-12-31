@@ -19,17 +19,18 @@ final class CommandTests: XCTestCase {
         # @param 天数 number 几天？ default=7
         # @anything
         """)
-        XCTAssertEqual(script.commands, ["备份", "backup"])
+        XCTAssertEqual(script.commands, [ScriptCommand("备份"), ScriptCommand("backup")])
+        XCTAssertEqual(script.words, ["备份", "backup"])
         XCTAssertTrue(script.takesAnything)
         XCTAssertEqual(script.problems, [])
         XCTAssertEqual(script.usage, "文件夹 [天数]")
-        XCTAssertEqual(info("// @command 看看\nx", "a.js").commands, ["看看"])
+        XCTAssertEqual(info("// @command 看看\nx", "a.js").words, ["看看"])
         XCTAssertFalse(info("#!/bin/bash\n# 说明").takesAnything)
     }
 
     func testBadDeclarationsAreExplained() {
         let script = info("""
-        # @command 备份 backup
+        # @command 备份、backup
         # @command
         # @command 更多
         # @command MORE
@@ -37,18 +38,131 @@ final class CommandTests: XCTestCase {
         # @command ／照片
         # @anything 都要
         """)
-        XCTAssertEqual(script.commands, ["照片"])
+        XCTAssertEqual(script.words, ["照片"])
         XCTAssertFalse(script.takesAnything)
         XCTAssertEqual(script.problems.count, 6)
-        XCTAssertTrue(script.problems[0].contains("一行写一个"), script.problems[0])
+        XCTAssertTrue(script.problems[0].contains("一行只写一条"), script.problems[0])
         XCTAssertTrue(script.problems[2].contains("BubbleShell 自己要用"), script.problems[2])
         XCTAssertTrue(script.problems[4].contains("写了两次"), script.problems[4])
+    }
+
+    // MARK: 子命令和别名
+
+    private static let tv = """
+    #!/bin/bash
+    # Apple TV 看了多久
+    # @command tv alias=电视
+    # @command tv pause 先不提醒 alias=暂停,p
+    # @command tv resume 接着提醒 alias=恢复
+    # @command tv add <分钟> 今天多给一点 时间
+    # @command tv limit <分钟> [星期] alias=上限
+    # @command 时长
+
+    """
+
+    func testSubcommands() {
+        let script = info(Self.tv)
+        XCTAssertEqual(script.problems, [])
+        XCTAssertEqual(script.commands, [
+            ScriptCommand("tv", aliases: ["电视"]),
+            ScriptCommand("tv", "pause", summary: "先不提醒", aliases: ["暂停", "p"]),
+            ScriptCommand("tv", "resume", summary: "接着提醒", aliases: ["恢复"]),
+            ScriptCommand("tv", "add", arguments: "<分钟>", summary: "今天多给一点 时间"),
+            ScriptCommand("tv", "limit", arguments: "<分钟> [星期]", aliases: ["上限"]),
+            ScriptCommand("时长")
+        ])
+        // 能单独发的只有第一个词和它的别名。
+        XCTAssertEqual(script.words, ["tv", "电视", "时长"])
+        XCTAssertEqual(script.commands[1].name, "tv pause")
+        XCTAssertEqual(script.commands(under: "电视").map(\.name), ["tv", "tv pause", "tv resume", "tv add", "tv limit"])
+        XCTAssertEqual(info("# @command 天气 <城市>").commands, [ScriptCommand("天气", arguments: "<城市>")])
+    }
+
+    func testTheScriptAlwaysGetsTheOfficialName() {
+        let script = info(Self.tv)
+        func official(_ text: String) -> String { script.official(text, after: script.official("电视")) }
+        XCTAssertEqual(script.official("电视"), "tv")
+        XCTAssertEqual(official("暂停"), "pause")
+        XCTAssertEqual(official("Ｐ"), "pause")
+        XCTAssertEqual(official("PAUSE 30"), "pause 30")
+        XCTAssertEqual(official("上限  90 周末"), "limit  90 周末")
+        // 没声明过的、参数里碰巧一样的，都不动。
+        XCTAssertEqual(official("status 暂停"), "status 暂停")
+        XCTAssertEqual(official(""), "")
+        XCTAssertEqual(script.official("暂停", after: "时长"), "暂停")
+    }
+
+    func testRepeatedSubcommandsAndAliasesAreExplained() {
+        let script = info("""
+        # @command tv alias=电视
+        # @command tv pause alias=p
+        # @command tv PAUSE
+        # @command tv play alias=p
+        # @command tv stop alias=stop
+        # @command 电视 开
+        # @command 看 alias=tv
+        # @command 听 alias=更多
+        # @command 备份 pause alias=p
+        """)
+        XCTAssertEqual(script.commands.map(\.name), ["tv", "tv pause", "备份 pause"])
+        XCTAssertEqual(script.problems.count, 6)
+        for (index, words) in ["“tv PAUSE”写了两次|已经是“tv pause”的了", "“p”已经是“tv pause”的了", "“stop”写了两次", "“电视”已经是“tv”的了", "“tv”已经是另一条命令了", "BubbleShell 自己要用"].enumerated() {
+            guard script.problems.indices.contains(index) else { return }
+            XCTAssertTrue(words.split(separator: "|").contains { script.problems[index].contains($0) }, script.problems[index])
+        }
+    }
+
+    func testAliasesWorkInMessages() async throws {
+        var settings = Harness.settings
+        for name in ["tv.sh", "帮助.sh"] { settings.allow([Harness.owner], name) }
+        let harness = try Harness(settings: settings)
+        addTeardownBlock { harness.cleanUp() }
+        try harness.add("tv.sh", Self.tv)
+        try harness.core.library.create(named: "帮助.sh", content: try XCTUnwrap(LibraryScript.named("帮助.sh")).content())
+        await harness.receive("tv 暂停")
+        await harness.receive("电视 加 5")
+        await harness.receive("/TV ADD 30")
+        let requests = await harness.runner.requests
+        XCTAssertEqual(requests.map { Array($0.arguments.dropFirst()) }, [["pause"], ["加", "5"], ["add", "30"]])
+        XCTAssertEqual(requests.map { $0.environment?["BUBBLE_COMMAND"] }, ["tv", "tv", "tv"])
+        XCTAssertEqual(requests.first?.environment?["BUBBLE_MESSAGE"], "tv 暂停")
+
+        let list = await harness.core.messages.commandList(for: Harness.owner)
+        XCTAssertTrue(list.contains("\ntv …：Apple TV 看了多久\n"), list)
+        XCTAssertTrue(list.hasSuffix("例如发“帮助 tv”看全部用法。"), list)
+        let about = await harness.core.messages.commandList(for: Harness.owner, about: "电视")
+        XCTAssertEqual(about, """
+        tv：Apple TV 看了多久（也可以写电视）
+        tv pause：先不提醒（也可以写暂停、p）
+        tv resume：接着提醒（也可以写恢复）
+        tv add <分钟>：今天多给一点 时间
+        tv limit <分钟> [星期]（也可以写上限）
+        """)
+        // 没有给他用的，不说有。
+        let friend = await harness.core.messages.commandList(for: Harness.friend, about: "tv")
+        XCTAssertEqual(friend, "没有“tv”这条命令。现在没有你能用的命令。")
+    }
+
+    /// 自带的“帮助”没改过就换成新的，改过的不动。
+    func testUnchangedLibraryScriptsAreUpdated() throws {
+        let harness = try Harness()
+        defer { harness.cleanUp() }
+        let old = "#!/bin/bash\n# 列出能用的命令\n# @command 帮助\n# @command help\nbubble commands\n"
+        try harness.add("帮助.sh", old, permissions: 0o700)
+        XCTAssertEqual(LibraryScript.updateUnchanged(in: harness.core.library), [.init(script: "帮助.sh", previous: old)])
+        let url = harness.paths.scriptsDirectory.appendingPathComponent("帮助.sh")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), try XCTUnwrap(LibraryScript.named("帮助.sh")).content())
+        XCTAssertEqual(LibraryScript.updateUnchanged(in: harness.core.library), [])
+        try harness.add("帮助.sh", old + "echo 我加的\n")
+        XCTAssertEqual(LibraryScript.updateUnchanged(in: harness.core.library), [])
     }
 
     // MARK: 重复了归谁
 
     private func script(_ name: String, _ commands: [String], anything: Bool = false) -> ScriptInfo {
-        ScriptInfo(fileName: name, summary: "", url: URL(fileURLWithPath: "/\(name)"), commands: commands, takesAnything: anything)
+        ScriptInfo(
+            fileName: name, summary: "", url: URL(fileURLWithPath: "/\(name)"), commands: commands.map { ScriptCommand($0) }, takesAnything: anything
+        )
     }
 
     private func turnOn(_ names: String...) -> AppSettings {
@@ -204,7 +318,7 @@ final class CommandTests: XCTestCase {
             XCTAssertFalse(script.commands.isEmpty && !script.takesAnything, item.fileName)
             let old = content.components(separatedBy: "\n").filter { !$0.hasPrefix("# @command") && $0 != "# @anything" }.joined(separator: "\n")
             try harness.add(item.fileName, old)
-            let words = script.commands.map { "\"\($0)\"" }.joined(separator: ", ")
+            let words = script.words.map { "\"\($0)\"" }.joined(separator: ", ")
             parts.append("\"\(item.fileName)\": {\"message\": {\"kind\": \"\(script.takesAnything ? "anything" : "command")\", \"words\": [\(words)], \"allowed\": []}}")
         }
         var settings = try JSONDecoder().decode(AppSettings.self, from: Data("{\"scripts\": {\(parts.joined(separator: ", "))}}".utf8))

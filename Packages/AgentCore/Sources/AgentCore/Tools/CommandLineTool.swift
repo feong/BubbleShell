@@ -21,7 +21,8 @@ public struct CommandLineTool: Sendable {
       bubble mute [脚本] [多久]             免打扰：先不主动发消息给你，例如 mute 2小时、mute 磁盘提醒 18:30
              --list 看现在的，--check 这个脚本发给你的会被拦就正常退出
       bubble unmute [脚本]                  结束免打扰，没发的汇总成一条
-      bubble commands                       列出发消息的人能用的命令
+      bubble commands [命令]                列出发消息的人能用的命令，或者一条命令的全部用法
+      bubble next 多久                      过多久再运行，例如 next 5m。只推迟这条定时的下一次，不会提前
 
     任何地方：
       bubble run [--stdin] 脚本 [参数…]     运行脚本，输出它的结果
@@ -136,7 +137,15 @@ public struct CommandLineTool: Sendable {
             try words.finishOptions()
             return try send(.remind(text: words.rest.joined(separator: " "), to: person))
         case "commands":
-            return try send(.commands)
+            try words.finishOptions()
+            let word = words.rest.joined(separator: " ")
+            return try send(.commands(word.isEmpty ? nil : word))
+        case "next":
+            try words.finishOptions()
+            guard let seconds = ScheduleParser.duration(words.rest.joined(separator: " ")) else {
+                throw ReasonError("要写过多久再运行，例如 bubble next 5m、bubble next 1小时。")
+            }
+            return try send(.next(seconds: seconds))
         case "mute":
             if words.take(flag: "--list") { return try send(.listQuiet) }
             if words.take(flag: "--check") { return try send(.checkQuiet) }

@@ -107,11 +107,20 @@ click() {
   sleep 0.5
 }
 
-# 把输入框里的换成新的。汉字没法用按键打，所以粘贴。参数：窗口 标识 内容
+# 鼠标停在某段文字上。
+hover() {
+  local result
+  result="$("$AX" hover "$PID" "$1" "$2")" || { dump "$1" || true; fail "$result"; }
+  sleep 1
+}
+
+# 把输入框里的换成新的，内容是空的就清掉。汉字没法用按键打，所以粘贴。参数：窗口 标识 内容
 fill() {
   click "$1" "$2"
+  keys a "command down" 0.3
+  if [ -z "$3" ]; then ui -e 'key code 51'; sleep 1; return; fi
   printf '%s' "$3" | LC_ALL=en_US.UTF-8 pbcopy
-  keys a "command down" 0.3; keys v "command down" 1
+  keys v "command down" 1
 }
 
 # 换成深色或浅色。

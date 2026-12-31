@@ -57,14 +57,17 @@ public struct AppSettings: Codable, Equatable, Sendable {
         set { scripts[name] = newValue == ScriptSettings() ? nil : newValue }
     }
 
-    public func isOnPanel(_ script: String) -> Bool { panel.contains { $0.script == script } }
+    /// 在面板上，而且没有隐藏。
+    public func isShownOnPanel(_ script: String) -> Bool { panel.contains { $0.script == script && !$0.isHidden } }
 
-    public mutating func setOnPanel(_ script: String, _ isOn: Bool) {
-        if !isOn {
-            panel.removeAll { $0.script == script }
-        } else if !isOnPanel(script) {
-            panel.append(PanelItem(script: script))
-        }
+    /// 脚本第一次输出卡片时放上去，排在最后。隐藏过的还隐藏着。
+    public mutating func addToPanel(_ script: String) {
+        if !panel.contains(where: { $0.script == script }) { panel.append(PanelItem(script: script)) }
+    }
+
+    /// 隐藏一张卡片，或者放回来。位置不变。
+    public mutating func setHidden(_ script: String, _ isHidden: Bool) {
+        if let index = panel.firstIndex(where: { $0.script == script }) { panel[index].isHidden = isHidden }
     }
 
     /// 脚本删掉以后，它的设置和卡片也不留。以后有同名的脚本，不会莫名其妙自己运行起来。

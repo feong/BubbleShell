@@ -53,6 +53,10 @@ public final class BubbleCore: Sendable {
         var server: ToolSocketServer?
         /// 因为设置没填而没有运行、已经告诉过你的脚本。
         private var toldMissing: Set<String> = []
+        /// 定时一直失败的，上次是什么时候告诉你的。没跑起来和跑了出错分开算。
+        private var toldFailures: [String: [RunRecord.Outcome: Date]] = [:]
+        /// 一直失败时，隔这么久再说一次。一天一次的每次都说，一分钟一次的不会刷屏。
+        private static let patience: TimeInterval = 12 * 3600
 
         init(settings: AppSettings) { self.settings = settings }
 
@@ -64,13 +68,17 @@ public final class BubbleCore: Sendable {
 
         func set(_ server: ToolSocketServer?) { self.server = server }
 
-        /// 定时每次都会碰到没填的，只在第一次说。填好运行过一次以后重新算。
-        func shouldTell(_ report: RunCenter.Report) -> Bool {
-            guard report.isMissingSettings else {
-                toldMissing.remove(report.script)
-                return true
+        /// 定时运行的结果只在失败时告诉你，成功的由脚本自己发。没填设置的只在第一次说，填好运行过一次以后重新算。
+        func shouldTell(_ script: String, _ outcome: RunRecord.Outcome, isMissingSettings: Bool = false, now: Date) -> Bool {
+            if isMissingSettings { return toldMissing.insert(script).inserted }
+            if outcome != .stopped { toldMissing.remove(script) }
+            guard outcome != .success else {
+                toldFailures[script] = nil
+                return false
             }
-            return toldMissing.insert(report.script).inserted
+            if let last = toldFailures[script]?[outcome], abs(now.timeIntervalSince(last)) < Self.patience { return false }
+            toldFailures[script, default: [:]][outcome] = now
+            return true
         }
 
         func stop() {
@@ -93,12 +101,17 @@ public final class BubbleCore: Sendable {
             gateway: MessageGateway(sender: dependencies.sender, source: source, confirmationTimeout: dependencies.confirmationTimeout),
             settings: settings, quiet: quiet, history: history
         )
+        let link = PanelLink()
         let runs = RunCenter(
             settings: settings, library: library, runner: dependencies.runner, history: history, questions: questions,
-            messenger: messenger, quiet: quiet, vault: vault, environment: ShellEnvironment(runner: dependencies.runner), paths: paths
+            messenger: messenger, quiet: quiet, vault: vault, environment: ShellEnvironment(runner: dependencies.runner), paths: paths,
+            showCard: { await link.panel?.show($1, of: $0) }
         )
         self.runs = runs
-        panel = PanelCenter(run: { await runs.runForPanel($0) }, changed: { await runs.recordPanelChange(of: $0, $1) })
+        panel = PanelCenter(
+            file: paths.panelFile, run: { await runs.runForPanel($0) }, changed: { await runs.recordPanelChange(of: $0, $1) }
+        )
+        link.panel = panel
         scheduler = Scheduler(file: paths.scheduleFile)
         reminders = ReminderStore(file: paths.remindersFile)
         messages = MessageCenter(
@@ -108,7 +121,7 @@ public final class BubbleCore: Sendable {
         desk = ScriptDesk(settings: settings, library: library, runs: runs, history: history)
         tools = ToolService(
             settings: settings, library: library, runs: runs, messages: messages, messenger: messenger, reminders: reminders,
-            quiet: quiet, desk: desk, vault: vault, makeLLM: dependencies.makeLLM
+            quiet: quiet, desk: desk, vault: vault, scheduler: scheduler, makeLLM: dependencies.makeLLM
         )
         state = State(settings: settings)
     }
@@ -124,7 +137,7 @@ public final class BubbleCore: Sendable {
         await messages.update(settings)
         await scheduler.update(settings)
         // 关掉的脚本不在面板上刷新，卡片还留着位置。
-        await panel.setItems(settings.panel.filter { settings[script: $0.script].isEnabled })
+        await panel.setItems(settings.panel.filter { settings[script: $0.script].isEnabled }, all: settings.panel.map(\.script))
     }
 
     public func start(settings: AppSettings) async throws {
@@ -159,7 +172,7 @@ public final class BubbleCore: Sendable {
     @discardableResult
     public func runDue(now: Date = Date()) async -> [Task<Void, Never>] {
         let ended = await quiet.collectEnded(now: now).map { summary in [Task { _ = await self.messenger.tell(summary) }] } ?? []
-        let due = await scheduler.collectDue(now: now).map { due in Task { await self.run(due) } }
+        let due = await scheduler.collectDue(now: now).map { due in Task { await self.run(due, now: now) } }
         let reminders = await reminders.collectDue(now: now).map { reminder in Task { await self.deliver(reminder, now: now) } }
         return ended + due + reminders
     }
@@ -171,30 +184,33 @@ public final class BubbleCore: Sendable {
 
     /// 现在就跑一次，不影响原来的安排。
     public func runNow(_ schedule: ScriptSchedule, of script: String) async {
-        await run(.init(script: script, schedule: schedule, planned: Date(), wasMissed: false))
+        await run(.init(script: script, schedule: schedule, planned: Date(), wasMissed: false), now: Date())
     }
 
-    private func run(_ due: Scheduler.Due) async {
+    private func run(_ due: Scheduler.Due, now: Date) async {
         let settings = await state.settings
-        let options = settings[script: due.script]
         if due.wasMissed {
             let reason = "原定 \(ScheduleParser.format(due.planned))，当时 Mac 在睡眠或者 BubbleShell 没开，错过了。"
             let run = await history.begin(
                 due.script, origin: .schedule, arguments: due.schedule.arguments.joined(separator: " "), outcome: .stopped, output: reason
             )
-            if options.report != .never { await tellOwner("“\(due.script)”没有运行。\(reason)", settings, about: due.script, isFailure: true, in: run) }
+            guard await state.shouldTell(due.script, .stopped, now: now) else { return }
+            await tellOwner("“\(due.script)”没有运行。\(reason)", settings, about: due.script, in: run)
             return
         }
-        let report = await runs.run(.init(script: due.script, arguments: due.schedule.arguments, origin: .schedule))
-        guard await state.shouldTell(report) else { return }
-        guard options.report == .always || (options.report == .failures && report.outcome != .success), !report.isKnownOnPhone else { return }
-        let text = report.messageText.isEmpty ? "完成，没有输出。" : report.messageText
-        await tellOwner("“\(due.script)”\n\(text)", settings, about: report.script, isFailure: report.outcome != .success, in: report.run)
+        var request = RunCenter.Request(script: due.script, arguments: due.schedule.arguments, origin: .schedule)
+        request.slot = due.slot
+        let report = await runs.run(request)
+        // 在 iPhone 上取消的，你已经知道了。
+        guard !report.isKnownOnPhone else { return }
+        guard await state.shouldTell(report.script, report.outcome, isMissingSettings: report.isMissingSettings, now: now) else { return }
+        await tellOwner("“\(due.script)”\n\(report.messageText)", settings, about: report.script, in: report.run)
     }
 
-    private func tellOwner(_ text: String, _ settings: AppSettings, about script: String, isFailure: Bool, in run: Int64?) async {
+    /// 定时出了问题，脚本自己说不了，所以由 app 来说。
+    private func tellOwner(_ text: String, _ settings: AppSettings, about script: String, in run: Int64?) async {
         guard let owner = settings.owner else { return }
-        await messenger.reply(text, to: owner.handle, because: .unprompted(script: script, isFailure: isFailure), in: run)
+        await messenger.reply(text, to: owner.handle, because: .unprompted(script: script, isFailure: true), in: run)
     }
 
     private func deliver(_ reminder: Reminder, now: Date) async {
@@ -206,3 +222,6 @@ public final class BubbleCore: Sendable {
         _ = await messenger.send(text, to: person.handle, because: .expected)
     }
 }
+
+/// 运行和面板要互相找到对方，先建好的那个通过它找后建的。
+private final class PanelLink: @unchecked Sendable { weak var panel: PanelCenter? }

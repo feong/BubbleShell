@@ -71,6 +71,21 @@ public struct LibraryScript: Identifiable, Equatable, Sendable {
         return text
     }
 
+    /// 以前的版本带的样子。
+    private static let previous = [
+        "帮助.sh": "#!/bin/bash\n# 列出能用的命令\n# @command 帮助\n# @command help\nbubble commands\n"
+    ]
+
+    /// 更新 app 以后，自带的脚本有新的写法时，没改过的换成新的，改过的不动。返回换掉的，好记进历史。
+    public static func updateUnchanged(in library: ScriptLibrary) -> [CommandMove.Edit] {
+        previous.compactMap { name, old in
+            guard let item = named(name), let new = try? item.content(), let script = try? library.find(name),
+                  var document = try? ScriptDocument(opening: script.url), document.savedText == old, (try? document.save(new)) != nil
+            else { return nil }
+            return CommandMove.Edit(script: script.fileName, previous: old)
+        }
+    }
+
     /// 刚放进来时的设置。owner 是你自己，只有你能用；没有联系人时谁都不能用。
     public func settings(owner: Contact?) -> ScriptSettings {
         var settings = ScriptSettings()
@@ -88,7 +103,7 @@ public struct LibraryScript: Identifiable, Equatable, Sendable {
     public static let cardTemplate = """
     #!/bin/bash
     # 写一句说明
-    # 输出一段 JSON，BubbleShell 就把它画成卡片。能用的组件看自带的“组件一览”。
+    # 输出一段 JSON，BubbleShell 就把它画成卡片，运行一次就会出现在面板上。能用的组件看自带的“组件一览”。
     count=$(ls ~/Desktop | wc -l | tr -d ' ')
 
     cat <<JSON
