@@ -48,6 +48,14 @@ public actor QuestionCenter {
         var date: Date
     }
 
+    /// 发到 iPhone 上的一条"是或否"。
+    private struct Sent {
+        var guid: String
+        var question: Question
+        /// 最后是怎么答的，nil 表示还在等，或者没有回答。
+        var agreed: Bool?
+    }
+
     /// 问题结束后这段时间里，不带编号的回复要多核对一下，可能是在答刚结束的那个。
     private static let overlap: TimeInterval = 600
 
@@ -57,6 +65,8 @@ public actor QuestionCenter {
     private var waiting: [Int: CheckedContinuation<Answer, Never>] = [:]
     /// 没等到 iPhone 回答就结束了的。
     private var closed: [Closed] = []
+    /// 最近发出去的，点赞点在哪条上就是在回答哪条。
+    private var sent: [Sent] = []
     private var observer: (@Sendable ([Question]) -> Void)?
 
     /// 编号存在文件里，app 重开后接着往下数，免得旧消息里的编号对上新的问题。
@@ -136,7 +146,7 @@ public actor QuestionCenter {
     /// 看看 iPhone 发来的普通消息是不是在回答。只认问题问的那个人。
     public func receive(_ text: String, from handle: String, now: Date = Date()) -> Reply {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 斜杠开头的永远是指令。
+        // 斜杠开头的永远是命令。
         guard let first = message.first, first != "/", first != "／" else { return .notAnAnswer }
         let mine = pending.filter { $0.handle == handle }
         closed.removeAll { now.timeIntervalSince($0.date) > Self.overlap }
@@ -166,6 +176,26 @@ public actor QuestionCenter {
         let list = mine.map { "#\($0.id) \($0.script)：\($0.kind.question)" }.joined(separator: "\n")
         return .unclear("请带上编号再回一次，例如“#\(only.id) \(only.kind.example)”。正在等的：\n\(list)")
     }
+
+    /// 记下问题发出去是哪条消息。
+    public func noteSent(_ question: Question, as guid: String) {
+        guard question.kind.isYesNo else { return }
+        sent.append(Sent(guid: guid, question: question))
+        if sent.count > 20 { sent.removeFirst() }
+    }
+
+    /// 是不是问"是或否"的那几条之一。
+    public func canTap(_ guid: String) -> Bool { sentQuestion(guid) != nil }
+
+    /// 有人在一条消息上点了 👍 或 👎。只看点的是哪条，不管现在还有几个问题在等。
+    public func receive(thumb: String, on guid: String, from handle: String) -> Reply {
+        guard let sent = sentQuestion(guid), sent.question.handle == handle else { return .notAnAnswer }
+        if pending.contains(where: { $0.id == sent.question.id }) { return accept(thumb, for: sent.question) }
+        // 已经这样回答过了，再点一下不用多说。
+        return sent.agreed == YesNo.read(thumb) ? .notAnAnswer : .unclear("#\(sent.question.id) 已经不在等回答了。")
+    }
+
+    private func sentQuestion(_ guid: String) -> Sent? { sent.last { $0.guid.caseInsensitiveCompare(guid) == .orderedSame } }
 
     private func accept(_ text: String, for question: Question) -> Reply {
         do {
@@ -212,6 +242,13 @@ public actor QuestionCenter {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return false }
         let question = pending.remove(at: index)
         if !answeredByPhone, answer != .declined(byPhone: true) { closed.append(Closed(id: id, handle: question.handle, date: Date())) }
+        if let index = sent.lastIndex(where: { $0.question.id == id }) {
+            switch answer {
+            case .value(let value, _): sent[index].agreed = value == ScriptParameter.yes
+            case .declined: sent[index].agreed = false
+            case .timedOut: break
+            }
+        }
         observer?(pending)
         waiting.removeValue(forKey: id)?.resume(returning: answer)
         return true
@@ -230,6 +267,14 @@ extension Question.Kind {
         }
     }
 
+    /// 只要回答"是"或"否"，所以也能用 👍 和 👎 回答。
+    var isYesNo: Bool {
+        switch self {
+        case .confirm, .confirmTrial: return true
+        case .parameter(let parameter): return parameter.kind == .yesNo
+        }
+    }
+
     var example: String {
         guard case .parameter(let parameter) = self else { return "是" }
         switch parameter.kind {
@@ -242,13 +287,15 @@ extension Question.Kind {
 }
 
 extension Question {
+    private static let yesNoHint = "给这条消息点 👍 或 👎，也可以回复“是”或“否”。"
+
     /// 发到 iPhone 上的样子。
     var messageText: String {
         let minutes = max(1, Int((expiresAt.timeIntervalSince(askedAt) / 60).rounded()))
         var lines: [String]
         switch kind {
         case .confirm, .confirmTrial:
-            lines = ["要运行“\(script)”吗？", "回复“是”或“否”。"]
+            lines = ["要运行“\(script)”吗？", Self.yesNoHint]
         case .parameter(let parameter):
             lines = ["“\(script)”想问：\(parameter.question)"]
             switch parameter.kind {
@@ -257,7 +304,7 @@ extension Question {
             case .choice(let options):
                 lines += options.enumerated().map { "\($0.offset + 1). \($0.element)" }
                 lines.append("回复名称或序号。")
-            case .yesNo: lines.append("回复“是”或“否”。")
+            case .yesNo: lines.append(Self.yesNoHint)
             }
         }
         lines.append("（编号 #\(id)，\(minutes) 分钟内有效）")

@@ -67,45 +67,43 @@ public struct ScriptSchedule: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-/// 收到什么样的 iMessage 时运行，以及谁发的才算。
+/// 收到 iMessage 时运行，以及谁发的才算。认哪些命令写在脚本里，见 CommandTable。
 public struct MessageTrigger: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, CaseIterable, Identifiable, Sendable {
-        /// 第一个词是指令名，后面的是参数。
-        case command
-        /// 消息里出现关键词。
-        case keyword
-        /// 别的脚本都没接的消息。
-        case anything
-
-        public var id: String { rawValue }
-
-        public var title: String {
-            switch self {
-            case .command: return "以指令名开头"
-            case .keyword: return "包含关键词"
-            case .anything: return "其他所有消息"
-            }
-        }
-    }
-
-    public var kind: Kind
-    /// 指令名或关键词，任何一个对上就算。
-    public var words: [String]
     /// 哪些人发的才算，存的是联系人的 id。空的就是谁都不行。
     public var allowed: Set<UUID>
 
-    public init(kind: Kind = .command, words: [String] = [], allowed: Set<UUID> = []) {
-        self.kind = kind
-        self.words = words
-        self.allowed = allowed
-    }
+    // 0.4.0 以前，收到什么消息时运行是填在设置里的。
+    /// 还没写进脚本的命令，见 moveCommands。
+    var oldCommands: [String] = []
+    /// 接别的脚本都没接的消息，也还没写进脚本。
+    var takesAnything = false
+    /// 填过的关键词。现在没有这种触发方式了，留着给用户看一眼。
+    public var oldKeywords: [String] = []
 
-    enum CodingKeys: String, CodingKey { case kind, words, allowed }
+    public init(allowed: Set<UUID> = []) { self.allowed = allowed }
+
+    enum CodingKeys: String, CodingKey { case allowed, oldCommands, takesAnything, oldKeywords, kind, words }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        kind = try c.value(.kind, or: .command)
-        words = try c.value(.words, or: [])
         allowed = try c.value(.allowed, or: [])
+        oldCommands = try c.value(.oldCommands, or: [])
+        takesAnything = try c.value(.takesAnything, or: false)
+        oldKeywords = try c.value(.oldKeywords, or: [])
+        let words: [String] = try c.value(.words, or: [])
+        switch try c.decodeIfPresent(String.self, forKey: .kind) {
+        case "command": oldCommands = words
+        case "keyword": oldKeywords = words
+        case "anything": takesAnything = true
+        default: break
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(allowed, forKey: .allowed)
+        if !oldCommands.isEmpty { try c.encode(oldCommands, forKey: .oldCommands) }
+        if takesAnything { try c.encode(true, forKey: .takesAnything) }
+        if !oldKeywords.isEmpty { try c.encode(oldKeywords, forKey: .oldKeywords) }
     }
 }

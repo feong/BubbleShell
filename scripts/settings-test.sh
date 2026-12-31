@@ -64,7 +64,7 @@ cat > "$WORK/settings.json" <<JSON
     "磁盘提醒.sh": {
       "schedules": [ { "id": "00000000-0000-0000-0000-000000000022", "spec": { "cron": { "_0": "0 9 * * *" } }, "arguments": [], "isPaused": false } ]
     },
-    "状态.sh": { "message": { "kind": "command", "words": ["状态"], "allowed": ["$OWNER"] } },
+    "状态.sh": { "message": { "allowed": ["$OWNER"] } },
     "命令.sh": { "isEnabled": false },
     "照片整理.sh": { "values": { "CITY": "杭州" } }
   },

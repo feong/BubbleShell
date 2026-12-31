@@ -14,7 +14,7 @@ struct AgentTab: View {
             } footer: {
                 Text("""
                 打开后，Claude Code、Cursor 这类支持 MCP 的 AI 工具能列出、读取、新建、修改和试运行这里的脚本。\
-                它们看不到联系人、消息和密钥，也改不了设置里填的值、定时、触发方式和谁能用。\
+                它们看不到联系人、消息和密钥，也改不了设置里填的值、定时、收不收 iMessage 和谁能用。\
                 试运行会真的执行脚本里的命令，只是不会真的发消息、提问和设提醒。只有这台 Mac 上的程序能用，不经过网络。
                 """).note()
             }
@@ -100,7 +100,7 @@ private struct EditList: View {
                 }
             }
         }
-        .task(id: model.historyRevision) { edits = await model.history.edits(limit: 20) }
+        .task(id: model.historyRevision) { edits = await model.history.edits(limit: 20).filter { $0.author != ScriptEdit.update } }
     }
 }
 

@@ -9,7 +9,7 @@ public struct LibraryScript: Identifiable, Equatable, Sendable {
 
         public var title: String {
             switch self {
-            case .messages: return "iMessage 指令"
+            case .messages: return "iMessage 命令"
             case .panel: return "面板卡片"
             case .others: return "其他"
             }
@@ -19,9 +19,6 @@ public struct LibraryScript: Identifiable, Equatable, Sendable {
     public var id: String { fileName }
     public let fileName: String
     public let group: Group
-    /// 放进来时怎么由消息触发，只对 iMessage 指令有用。
-    public let trigger: MessageTrigger.Kind
-    public let words: [String]
     /// 能用它就等于完全控制这台 Mac，放进来时是关着的，也不给任何人用。
     public let isDangerous: Bool
     /// 放进来时带一条关着的定时，间隔跟着这个设置项。
@@ -30,28 +27,25 @@ public struct LibraryScript: Identifiable, Equatable, Sendable {
     public var name: String { (fileName as NSString).deletingPathExtension }
 
     private init(
-        _ fileName: String, _ group: Group, trigger: MessageTrigger.Kind = .command, words: [String] = [], isDangerous: Bool = false,
-        follows: String? = nil
+        _ fileName: String, _ group: Group, isDangerous: Bool = false, follows: String? = nil
     ) {
         self.fileName = fileName
         self.group = group
-        self.trigger = trigger
-        self.words = words
         self.isDangerous = isDangerous
         self.follows = follows
     }
 
-    public static let chat = LibraryScript("聊天.sh", .messages, trigger: .anything)
+    public static let chat = LibraryScript("聊天.sh", .messages)
 
     public static let all = [
-        LibraryScript("状态.sh", .messages, words: ["状态", "status"]),
-        LibraryScript("进程.sh", .messages, words: ["进程", "ps"]),
-        LibraryScript("提醒.sh", .messages, words: ["提醒", "remind"]),
-        LibraryScript("免打扰.sh", .messages, words: ["免打扰", "mute"]),
-        LibraryScript("恢复.sh", .messages, words: ["恢复", "unmute"]),
+        LibraryScript("状态.sh", .messages),
+        LibraryScript("进程.sh", .messages),
+        LibraryScript("提醒.sh", .messages),
+        LibraryScript("免打扰.sh", .messages),
+        LibraryScript("恢复.sh", .messages),
         chat,
-        LibraryScript("帮助.sh", .messages, words: ["帮助", "help"]),
-        LibraryScript("命令.sh", .messages, words: ["命令", "sh"], isDangerous: true),
+        LibraryScript("帮助.sh", .messages),
+        LibraryScript("命令.sh", .messages, isDangerous: true),
         LibraryScript("磁盘.sh", .panel),
         LibraryScript("CPU.sh", .panel),
         LibraryScript("内存.sh", .panel),
@@ -86,7 +80,7 @@ public struct LibraryScript: Identifiable, Equatable, Sendable {
         }
         guard group == .messages else { return settings }
         settings.isEnabled = !isDangerous
-        settings.message = MessageTrigger(kind: trigger, words: words, allowed: isDangerous ? [] : Set([owner?.id].compactMap { $0 }))
+        settings.message = MessageTrigger(allowed: isDangerous ? [] : Set([owner?.id].compactMap { $0 }))
         return settings
     }
 

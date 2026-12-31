@@ -21,7 +21,7 @@ public struct CommandLineTool: Sendable {
       bubble mute [脚本] [多久]             免打扰：先不主动发消息给你，例如 mute 2小时、mute 磁盘提醒 18:30
              --list 看现在的，--check 这个脚本发给你的会被拦就正常退出
       bubble unmute [脚本]                  结束免打扰，没发的汇总成一条
-      bubble commands                       列出发消息的人能用的指令
+      bubble commands                       列出发消息的人能用的命令
 
     任何地方：
       bubble run [--stdin] 脚本 [参数…]     运行脚本，输出它的结果

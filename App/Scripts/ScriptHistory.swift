@@ -73,7 +73,7 @@ struct ScriptHistory: View {
     }
 }
 
-/// AI 改过一次。改之前的内容可以拿回来。
+/// AI 改过一次，或者更新时 BubbleShell 改过。改之前的内容可以拿回来。
 private struct EditRow: View {
     let edit: ScriptEdit
 

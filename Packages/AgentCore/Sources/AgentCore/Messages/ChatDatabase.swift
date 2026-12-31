@@ -25,7 +25,7 @@ public enum ChatDatabaseError: LocalizedError, Equatable {
 /// 而按 ROWID 查询一次只要很短的时间。
 public actor ChatDatabase: MessageSource {
     private let path: String
-    private var opened: (database: SQLiteDatabase, fileID: UInt64?)?
+    private var opened: (database: SQLiteDatabase, fileID: UInt64?, emojiColumn: String)?
 
     public init(path: String = AppPaths.messagesDatabase.path) { self.path = path }
 
@@ -36,24 +36,26 @@ public actor ChatDatabase: MessageSource {
     }
 
     public func incomingMessages(after rowID: Int64, limit: Int = 50) throws -> MessageBatch {
-        // item_type 不为 0 的是群成员变动等系统记录，associated_message_type 不为 0 的是点赞之类的回应。
-        let sql = """
-        SELECT m.ROWID, m.guid, m.text, m.attributedBody, m.service, m.date, h.id, c.guid, c.style,
-               m.is_from_me, COALESCE(m.item_type, 0), COALESCE(m.associated_message_type, 0)
-        FROM message AS m
-        LEFT JOIN handle AS h ON h.ROWID = m.handle_id
-        LEFT JOIN chat_message_join AS j ON j.message_id = m.ROWID
-        LEFT JOIN chat AS c ON c.ROWID = j.chat_id
-        WHERE m.ROWID > ?1
-        ORDER BY m.ROWID ASC
-        LIMIT ?2
-        """
-        return try withDatabase { database in
+        try withDatabase { database in
+            // item_type 不为 0 的是群成员变动等系统记录，associated_message_type 不为 0 的是点赞之类的回应。
+            let sql = """
+            SELECT m.ROWID, m.guid, m.text, m.attributedBody, m.service, m.date, h.id, c.guid, c.style,
+                   m.is_from_me, COALESCE(m.item_type, 0), COALESCE(m.associated_message_type, 0),
+                   m.associated_message_guid, \(opened?.emojiColumn ?? "NULL")
+            FROM message AS m
+            LEFT JOIN handle AS h ON h.ROWID = m.handle_id
+            LEFT JOIN chat_message_join AS j ON j.message_id = m.ROWID
+            LEFT JOIN chat AS c ON c.ROWID = j.chat_id
+            WHERE m.ROWID > ?1
+            ORDER BY m.ROWID ASC
+            LIMIT ?2
+            """
             var batch = MessageBatch(messages: [], cursor: rowID)
             try database.forEach(sql, [.integer(rowID), .integer(Int64(limit))]) { row in
                 let id = row.integer(0)
-                let isOrdinaryIncoming = row.integer(9) == 0 && row.integer(10) == 0 && row.integer(11) == 0
-                guard isOrdinaryIncoming else {
+                let type = row.integer(11)
+                let thumb = Self.thumb(type: type, emoji: row.text(13))
+                guard row.integer(9) == 0, row.integer(10) == 0, type == 0 || thumb != nil else {
                     batch.cursor = id
                     return true
                 }
@@ -65,7 +67,7 @@ public actor ChatDatabase: MessageSource {
                 if chatGUID == nil || sender == nil, abs(date.timeIntervalSinceNow) < 10 { return false }
 
                 batch.cursor = id
-                let text = Self.body(text: row.text(2), attributed: row.blob(3))
+                let text = thumb ?? Self.body(text: row.text(2), attributed: row.blob(3))
                 if let senderHandle = sender, !text.isEmpty {
                     batch.messages.append(IncomingMessage(
                         rowID: id,
@@ -76,7 +78,8 @@ public actor ChatDatabase: MessageSource {
                         date: date,
                         chatGUID: chatGUID,
                         // style 43 是群聊，45 是一对一。认不出来的按群聊处理，不执行。
-                        isGroup: row.integer(8) != 45
+                        isGroup: row.integer(8) != 45,
+                        tapped: thumb == nil ? nil : row.text(12).map(Self.target) ?? ""
                     ))
                 }
                 return true
@@ -85,9 +88,9 @@ public actor ChatDatabase: MessageSource {
         }
     }
 
-    public func outgoingStatus(after rowID: Int64, recipient: String, text: String) throws -> OutgoingStatus {
+    public func outgoingRecord(after rowID: Int64, recipient: String, text: String) throws -> OutgoingRecord {
         let sql = """
-        SELECT m.text, m.attributedBody, m.error, m.is_sent, m.is_delivered, h.id, c.chat_identifier
+        SELECT m.text, m.attributedBody, m.error, m.is_sent, m.is_delivered, h.id, c.chat_identifier, m.guid
         FROM message AS m
         LEFT JOIN handle AS h ON h.ROWID = m.handle_id
         LEFT JOIN chat_message_join AS j ON j.message_id = m.ROWID
@@ -99,23 +102,24 @@ public actor ChatDatabase: MessageSource {
         let wantedText = MessageText.clean(text)
         let wantedRecipient = HandleNormalizer.normalize(recipient)
         return try withDatabase { database in
-            var status = OutgoingStatus.notFound
+            var record = OutgoingRecord(status: .notFound)
             try database.forEach(sql, [.integer(rowID)]) { row in
                 guard Self.body(text: row.text(0), attributed: row.blob(1)) == wantedText else { return true }
                 let addresses = [row.text(5), row.text(6)].compactMap { $0 }.compactMap(HandleNormalizer.normalize(_:))
                 guard addresses.isEmpty || addresses.contains(where: { $0 == wantedRecipient }) else { return true }
 
+                record.guid = row.text(7)
                 let error = Int(row.integer(2))
                 if error != 0 {
-                    status = .failed(code: error)
+                    record.status = .failed(code: error)
                 } else if row.integer(4) != 0 {
-                    status = .delivered
+                    record.status = .delivered
                 } else {
-                    status = row.integer(3) != 0 ? .sent : .pending
+                    record.status = row.integer(3) != 0 ? .sent : .pending
                 }
                 return false
             }
-            return status
+            return record
         }
     }
 
@@ -145,11 +149,30 @@ public actor ChatDatabase: MessageSource {
         // 数据库文件被换掉时（例如重置"信息"之后）要重新打开。
         if let current = opened, fileID != nil, fileID == current.fileID { return current.database }
         let database = try SQLiteDatabase(path: path, mode: .readOnly)
-        opened = (database, fileID)
+        // macOS 15 起才有自选表情这一列，查没有的列会让整条查询失败。
+        let hasEmoji = try database.integer("SELECT EXISTS (SELECT 1 FROM pragma_table_info('message') WHERE name = 'associated_message_emoji')") == 1
+        opened = (database, fileID, hasEmoji ? "m.associated_message_emoji" : "NULL")
         return database
     }
 
     // MARK: 取值
+
+    /// 点上的 👍 或 👎。别的表情、贴纸，还有取消点赞（3000 起的），都不管。
+    private static func thumb(type: Int64, emoji: String?) -> String? {
+        switch type {
+        case 2001: return "👍"
+        case 2002: return "👎"
+        // 自选的表情，带肤色的 👍 也是这样记的。
+        case 2006: return emoji.flatMap { YesNo.thumb($0) == nil ? nil : $0 }
+        default: return nil
+        }
+    }
+
+    /// 点在哪条上，写成 p:0/编号、bp:编号，或者只有编号。
+    private static func target(_ raw: String) -> String {
+        let last = raw.split(separator: "/").last.map(String.init) ?? raw
+        return last.hasPrefix("bp:") ? String(last.dropFirst(3)) : last
+    }
 
     private static func body(text: String?, attributed: Data?) -> String {
         let stored = text.map(MessageText.clean(_:)) ?? ""

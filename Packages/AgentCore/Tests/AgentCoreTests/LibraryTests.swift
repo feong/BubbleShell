@@ -22,12 +22,16 @@ final class LibraryTests: XCTestCase {
     }
 
     func testEveryScriptIsComplete() throws {
+        var commands: [String] = []
         for item in LibraryScript.all {
             let script = try harness.core.library.create(named: item.fileName, content: item.content())
             let info = try harness.core.library.find(script.lastPathComponent)
             XCTAssertFalse(info.summary.isEmpty, item.fileName)
             XCTAssertEqual(info.problems, [], item.fileName)
+            commands += info.commands.map { $0.lowercased() }
         }
+        // 自带的都放进来，命令也不会重复。
+        XCTAssertEqual(Set(commands).count, commands.count, "\(commands.sorted())")
         XCTAssertEqual(Set(LibraryScript.all.map(\.fileName)).count, LibraryScript.all.count)
         // 能执行任意命令的，放进来时关着，也不给任何人。
         let command = try XCTUnwrap(LibraryScript.named("命令.sh")).settings(owner: Harness.owner)
@@ -67,10 +71,10 @@ final class LibraryTests: XCTestCase {
             return await harness.sender.texts.last ?? ""
         }
         let status = await reply("/status")
-        print("自带指令 状态：\n\(status)\n")
+        print("自带命令 状态：\n\(status)\n")
         XCTAssertTrue(status.contains("macOS ") && status.contains("CPU：") && status.contains("内存：用了") && status.contains("磁盘：剩"))
         let processes = await reply("进程")
-        print("自带指令 进程：\n\(processes)\n")
+        print("自带命令 进程：\n\(processes)\n")
         XCTAssertTrue(processes.contains("%") && processes.contains("MB"))
         let help = await reply("帮助")
         XCTAssertTrue(help.contains("状态") && help.contains("聊天") && !help.contains("终端命令"), help)
@@ -85,8 +89,8 @@ final class LibraryTests: XCTestCase {
         let left = await harness.core.reminders.list()
         XCTAssertTrue(left.isEmpty)
 
-        // 免打扰：脚本主动发的先不发，指令照常回复，恢复时只有一条汇总。
-        let on = await reply("免打扰两小时")
+        // 免打扰：脚本主动发的先不发，命令照常回复，恢复时只有一条汇总。
+        let on = await reply("免打扰 两小时")
         XCTAssertTrue(on.contains("免打扰打开了") && on.contains("恢复"), on)
         try harness.add("通知.sh", "#!/bin/bash\nbubble send 到点了\n", permissions: 0o755)
         let before = await harness.sender.sent.count
@@ -113,13 +117,13 @@ final class LibraryTests: XCTestCase {
         let fresh = await reply("新对话")
         XCTAssertFalse(fresh.isEmpty)
 
-        // 关着的时候不能用；打开了但没选人，也不能用。
+        // 关着的时候没有这个命令；打开了但没选人，也一样。
         let closed = await reply("/sh echo 你好")
-        XCTAssertFalse(closed.contains("你好") && !closed.contains("没有这个指令"))
+        XCTAssertFalse(closed.contains("你好") && !closed.contains("没有这个命令"))
         settings[script: "命令.sh"].isEnabled = true
         await harness.core.update(settings)
         let refused = await reply("/sh echo 第二次")
-        XCTAssertTrue(refused.contains("你不能用"))
+        XCTAssertTrue(refused.contains("没有这个命令") && !refused.contains("第二次"), refused)
         settings[script: "命令.sh"].message?.allowed = [Harness.owner.id]
         await harness.core.update(settings)
         let done = await reply("/sh echo \"a  b\" | tr a-z A-Z; exit 3")

@@ -14,8 +14,9 @@ actor FakeMessageSource: MessageSource {
         return MessageBatch(messages: Array(new), cursor: new.last?.rowID ?? rowID)
     }
 
-    func outgoingStatus(after rowID: Int64, recipient: String, text: String) async throws -> OutgoingStatus {
-        statusAfterSend
+    /// 拿正文当编号，测试里好指明点赞点在哪条上。
+    func outgoingRecord(after rowID: Int64, recipient: String, text: String) async throws -> OutgoingRecord {
+        OutgoingRecord(status: statusAfterSend, guid: text)
     }
 
     func setLatest(_ value: Int64) { latest = value }
@@ -110,15 +111,21 @@ struct Harness {
 
     func cleanUp() { try? FileManager.default.removeItem(at: paths.root) }
 
-    /// 写一个脚本，并让我能用指令名触发它。
-    func add(_ name: String, _ text: String = "#!/bin/bash\n", permissions: Int = 0o644) throws {
+    /// 写一个脚本。command 是它声明的命令，另外谁能用它，还要在设置里 allow。
+    func add(_ name: String, _ text: String = "#!/bin/bash\n", command: String? = nil, permissions: Int = 0o644) throws {
         let url = paths.scriptsDirectory.appendingPathComponent(name)
-        try Data(text.utf8).write(to: url)
+        let content = command.map { CommandTable.declare(["@command \($0)"], in: text, fileExtension: url.pathExtension) } ?? text
+        try Data(content.utf8).write(to: url)
         try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
     }
 
     func receive(_ text: String, from contact: Contact = Harness.owner, now: Date = Date()) async {
         await core.messages.handle(Self.message(text, from: contact.handle, date: now), now: now)
+    }
+
+    /// 在正文是 target 的那条消息上点 👍 或 👎。
+    func tap(_ thumb: String, on target: String, from contact: Contact = Harness.owner, date: Date = Date()) async {
+        await core.messages.handle(Self.message(thumb, from: contact.handle, date: date, tapped: target))
     }
 
     /// 等到有问题在等回答，要发到 iPhone 的也已经发了。
@@ -135,19 +142,19 @@ struct Harness {
 
     static func message(
         _ text: String, from sender: String = owner.handle, service: String = "iMessage",
-        date: Date = Date(), isGroup: Bool = false, rowID: Int64 = 1
+        date: Date = Date(), isGroup: Bool = false, rowID: Int64 = 1, tapped: String? = nil
     ) -> IncomingMessage {
         IncomingMessage(
             rowID: rowID, guid: UUID().uuidString, text: text, senderHandle: sender, service: service,
-            date: date, chatGUID: "any;-;\(sender)", isGroup: isGroup
+            date: date, chatGUID: "any;-;\(sender)", isGroup: isGroup, tapped: tapped
         )
     }
 }
 
 extension AppSettings {
-    /// 让这些人能用指令名触发一个脚本。
-    mutating func allow(_ people: [Contact], _ script: String, words: [String], kind: MessageTrigger.Kind = .command) {
-        self[script: script].message = MessageTrigger(kind: kind, words: words, allowed: Set(people.map(\.id)))
+    /// 打开一个脚本的收 iMessage，让这些人能用。
+    mutating func allow(_ people: [Contact], _ script: String) {
+        self[script: script].message = MessageTrigger(allowed: Set(people.map(\.id)))
     }
 }
 

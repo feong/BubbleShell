@@ -1,5 +1,7 @@
 #!/bin/bash
 # 看哪些程序最占 CPU 和内存
+# @command 进程
+# @command ps
 echo "最占 CPU："
 ps -A -c -r -o %cpu=,comm= | head -5 | awk '{cpu = $1; $1 = ""; printf "%s%% %s\n", cpu, $0}'
 echo

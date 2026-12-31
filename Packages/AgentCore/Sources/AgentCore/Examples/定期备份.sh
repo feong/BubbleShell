@@ -1,5 +1,6 @@
 #!/bin/bash
 # 把一个文件夹打包，留最近几份
+# @command 定期备份
 # @setting SOURCE folder 备份哪个文件夹？ default=~/Documents
 # @setting TARGET folder 放到哪里？
 # @setting EVERY duration 隔多久备份一次？ default=3d

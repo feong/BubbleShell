@@ -1,5 +1,7 @@
 #!/bin/bash
 # 到时候发消息提醒，例如：提醒 18:30 关火
+# @command 提醒
+# @command remind
 # @param 内容 text 什么时候提醒什么？例如 10m 关火、18:30 关火 optional
 case "$1" in
   "")

@@ -12,12 +12,12 @@ final class AgentTests: XCTestCase {
         var settings = Harness.settings
         settings.agent.isEnabled = true
         settings.general.timeoutSeconds = 20
-        settings.allow([Harness.friend], "旧的.sh", words: ["旧"])
+        settings.allow([Harness.friend], "旧的.sh")
         settings[script: "旧的.sh"].schedules = [ScriptSchedule(spec: .every(seconds: 3600))]
         harness = try Harness(settings: settings, usesRealProcesses: true)
         let tool = Bundle(for: AgentTests.self).bundleURL.deletingLastPathComponent().appendingPathComponent("bubble")
         try harness.paths.installTool(executable: tool)
-        try harness.add("旧的.sh", "#!/bin/bash\n# 以前写的\necho 旧\n", permissions: 0o755)
+        try harness.add("旧的.sh", "#!/bin/bash\n# 以前写的\necho 旧\n", command: "旧", permissions: 0o755)
         try await harness.core.start(settings: settings)
         // 路径里有空格和中文也要能启动。
         let folder = harness.paths.root.appendingPathComponent("我的 工具", isDirectory: true)
@@ -184,8 +184,18 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(mode?.intValue, 0o755)
     }
 
+    /// 声明的命令和别的脚本重复时，AI 马上就知道归了谁。打开收 iMessage 只能由用户来。
+    func testRepeatedCommandsArePointedOut() async throws {
+        _ = try await client.initialize()
+        let read = try await call("read_script", ["name": "旧的.sh"])
+        XCTAssertTrue(read.text.contains("命令：旧\n"), read.text)
+        let made = try await call("create_script", ["name": "新的.sh", "content": "#!/bin/bash\n# 新的\n# @command 旧\n# @command 新\n"])
+        XCTAssertTrue(made.text.contains("旧（“旧的.sh”先用了"), made.text)
+        XCTAssertTrue(made.text.contains("、新，但收 iMessage 的开关没打开"), made.text)
+    }
+
     func testMessagesStayPrivate() async throws {
-        try harness.add("旧的.sh", "#!/bin/bash\necho \"收到 $BUBBLE_MESSAGE\"\n", permissions: 0o755)
+        try harness.add("旧的.sh", "#!/bin/bash\necho \"收到 $BUBBLE_MESSAGE\"\n", command: "旧", permissions: 0o755)
         await harness.receive("旧 我的密码是 1234", from: Harness.friend)
         _ = await harness.core.runs.run(.init(script: "旧的.sh", arguments: ["公开"], origin: .schedule))
         _ = try await client.initialize()

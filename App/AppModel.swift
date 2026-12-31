@@ -39,6 +39,8 @@ final class AppModel: ObservableObject {
     @Published var settingsTab = SettingsTab.general
 
     @Published private(set) var scripts: [ScriptInfo] = []
+    /// 哪条 iMessage 命令归哪个脚本。
+    @Published private(set) var commandTable = CommandTable(scripts: [], settings: AppSettings())
     /// 编辑器里改过还没保存的。
     @Published var unsavedScripts: Set<String> = []
     /// 最前面的窗口是哪个脚本的编辑器。菜单里的保存、试运行、查找看它。
@@ -147,6 +149,7 @@ final class AppModel: ObservableObject {
         hasStarted = true
         updateSleepAssertion()
         refreshScripts()
+        upgradeCommands()
         readSecretsEarly()
         watchMainWindow()
         if settings.messaging.isReceiving, settings.messaging.opensMessagesAtLaunch { openMessagesInBackground() }
@@ -366,11 +369,28 @@ final class AppModel: ObservableObject {
         followSettings()
     }
 
-    /// 间隔跟着设置项的定时，设置项或脚本变了就跟着改。
+    /// 间隔跟着设置项的定时，还有命令归谁，设置或脚本变了就跟着改。
     private func followSettings() {
         var new = settings
         new.followSettings(of: scripts)
+        new.arrangeCommands(of: scripts)
         if new != settings { settings = new }
+        let table = CommandTable(scripts: scripts, settings: settings)
+        if table != commandTable { commandTable = table }
+    }
+
+    /// 从 0.4.0 更新后第一次打开：命令以前填在设置里，现在写进脚本。改之前的内容留在历史里。
+    private func upgradeCommands() {
+        var new = settings
+        let move = new.moveCommands(into: core.library)
+        guard new != settings || !move.failures.isEmpty else { return }
+        settings = new
+        save()
+        refreshScripts()
+        Task { for edit in move.edits { await history.noteEdit(of: edit.script, by: ScriptEdit.update, previous: edit.previous) } }
+        if !move.failures.isEmpty {
+            alertMessage = "这几个脚本的 iMessage 命令没能写进文件，暂时用不了：\(move.failures.joined(separator: "、"))。请点“编辑”，在开头加一行“# @command 名字”。"
+        }
     }
 
     /// AI 新建或改了脚本。

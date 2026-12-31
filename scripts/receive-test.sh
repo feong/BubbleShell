@@ -14,14 +14,16 @@ WORK="$(mktemp -d)"
 mkdir "$WORK/Scripts"
 cp Packages/AgentCore/Sources/AgentCore/Examples/{命令,免打扰,恢复}.sh "$WORK/Scripts/"
 printf '#!/bin/bash\nbubble send 到点了\n' > "$WORK/Scripts/通知.sh"
+printf '#!/bin/bash\n# @command 上传\nbubble confirm 上传吗？ && echo 传好了\n' > "$WORK/Scripts/上传.sh"
 chmod 700 "$WORK/Scripts/"*
 cat > "$WORK/settings.json" <<'JSON'
 { "messaging": { "isReceiving": true, "opensMessagesAtLaunch": false },
   "contacts": [ { "id": "00000000-0000-0000-0000-000000000001", "name": "测试", "handle": "+15555550100", "isOwner": true } ],
   "scripts": {
-    "命令.sh": { "message": { "kind": "command", "words": ["命令", "sh"], "allowed": ["00000000-0000-0000-0000-000000000001"] } },
-    "免打扰.sh": { "message": { "kind": "command", "words": ["免打扰"], "allowed": ["00000000-0000-0000-0000-000000000001"] } },
-    "恢复.sh": { "message": { "kind": "command", "words": ["恢复"], "allowed": ["00000000-0000-0000-0000-000000000001"] } } } }
+    "命令.sh": { "message": { "allowed": ["00000000-0000-0000-0000-000000000001"] } },
+    "免打扰.sh": { "message": { "allowed": ["00000000-0000-0000-0000-000000000001"] } },
+    "上传.sh": { "message": { "allowed": ["00000000-0000-0000-0000-000000000001"] } },
+    "恢复.sh": { "message": { "allowed": ["00000000-0000-0000-0000-000000000001"] } } } }
 JSON
 
 open -n --env BUBBLESHELL_HOME="$WORK" "$APP"
@@ -43,7 +45,7 @@ print(NSArchiver.archivedData(withRootObject: text).map { String(format: "%02x",
 SWIFT
 swiftc -suppress-warnings -o "$WORK/archive" "$WORK/archive.swift"
 
-# 参数：编号 地址 服务 会话类型（45 一对一，43 群聊） 正文
+# 参数：编号 地址 服务 会话类型（45 一对一，43 群聊） 正文，是点赞时再加上哪一种、点在哪条上
 receive() {
   local body
   body="$("$WORK/archive" "$5")"
@@ -52,9 +54,9 @@ DROP TRIGGER IF EXISTS verify_chat_insert;
 BEGIN;
 INSERT OR IGNORE INTO handle (id, service) VALUES ('$2', '$3');
 INSERT INTO chat (guid, style, chat_identifier, service_name) VALUES ('any;-;test-$1', $4, '$2', '$3');
-INSERT INTO message (guid, text, attributedBody, handle_id, service, date, is_from_me, is_finished)
+INSERT INTO message (guid, text, attributedBody, handle_id, service, date, is_from_me, is_finished, associated_message_type, associated_message_guid)
   VALUES ('test-$1', NULL, X'$body', (SELECT ROWID FROM handle WHERE id = '$2' AND service = '$3'), '$3',
-          (CAST(strftime('%s','now') AS INTEGER) - 978307200) * 1000000000, 0, 1);
+          (CAST(strftime('%s','now') AS INTEGER) - 978307200) * 1000000000, 0, 1, ${6:-0}, NULLIF('${7:-}', ''));
 INSERT INTO chat_message_join (chat_id, message_id, message_date)
   SELECT c.ROWID, m.ROWID, m.date FROM chat AS c, message AS m WHERE c.guid = 'any;-;test-$1' AND m.guid = 'test-$1';
 COMMIT;
@@ -82,7 +84,7 @@ for name in stranger sms group; do [ ! -e "$WORK/$name" ] || { echo "失败：�
 # 免打扰：从 iPhone 打开以后，脚本主动发的先不发，恢复时把条数告诉你。
 done_runs() { history "SELECT COUNT(*) FROM runs WHERE script = '$1' AND outcome = 'success'"; }
 wait_run() { for _ in $(seq 1 20); do [ "$(done_runs "$1")" = 1 ] && return; sleep 1; done; echo "失败：$1 没有运行"; exit 1; }
-receive 5 +15555550100 iMessage 45 '免打扰2小时'
+receive 5 +15555550100 iMessage 45 '免打扰 2小时'
 wait_run 免打扰.sh
 BUBBLESHELL_HOME="$WORK" "$APP/Contents/MacOS/BubbleShell" run 通知
 [ "$(history "SELECT direction FROM messages WHERE text = '到点了'")" = muted ] || { echo "失败：免打扰时还是发了"; exit 1; }
@@ -90,5 +92,17 @@ receive 6 +15555550100 iMessage 45 '恢复'
 wait_run 恢复.sh
 history "SELECT output FROM runs WHERE script IN ('免打扰.sh', '恢复.sh')"
 history "SELECT output FROM runs WHERE script = '恢复.sh'" | grep -q "期间有 1 条没发" || { echo "失败：恢复时没有汇总"; exit 1; }
+
+# 是或否的提问，发一个 👍 就算回答。点在别的消息上的赞不算，也不影响接着收消息。
+receive 7 +15555550100 iMessage 45 '上传'
+for _ in $(seq 1 20); do [ "$(history "SELECT COUNT(*) FROM messages WHERE direction = 'question'")" = 1 ] && break; sleep 1; done
+receive 8 +15555550100 iMessage 45 '赞了“别的一条”' 2001 'p:0/11111111-2222-4333-8444-555555555555'
+sleep 5
+[ "$(done_runs 上传.sh)" = 0 ] || { echo "失败：点在别处的赞也算成了回答"; exit 1; }
+receive 9 +15555550100 iMessage 45 '👍'
+wait_run 上传.sh
+history "SELECT direction, text FROM messages WHERE run = (SELECT id FROM runs WHERE script = '上传.sh')"
+[ "$(history "SELECT output FROM runs WHERE script = '上传.sh'")" = 传好了 ] || { echo "失败：没有当成“是”"; exit 1; }
+[ "$(history "SELECT COUNT(*) FROM messages WHERE text LIKE '赞了%'")" = 0 ] || { echo "失败：把点赞当成了普通消息"; exit 1; }
 PASSED=yes
-echo "通过：白名单里的 iMessage 会执行，陌生人、短信和群聊不会，免打扰能打开和恢复"
+echo "通过：白名单里的 iMessage 会执行，陌生人、短信和群聊不会，免打扰能打开和恢复，👍 能回答提问"

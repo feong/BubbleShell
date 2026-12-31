@@ -80,7 +80,14 @@ public enum YesNo {
     private static let yes: Set<String> = ["是", "是的", "好", "好的", "可以", "行", "对", "嗯", "确认", "确定", "同意", "运行", "执行", "y", "yes", "ok", "okay", "sure", "1"]
     private static let no: Set<String> = ["否", "不", "不是", "不要", "不用", "不行", "不可以", "别", "取消", "算了", "n", "no", "cancel", "0", "2"]
 
+    /// 只有 👍 或者只有 👎，不管肤色和点了几个。
+    static func thumb(_ text: String) -> Bool? {
+        let symbols = Set(text.unicodeScalars.filter { !$0.properties.isEmojiModifier && !$0.properties.isWhitespace && $0.value != 0xFE0F })
+        return symbols == ["👍"] ? true : symbols == ["👎"] ? false : nil
+    }
+
     public static func read(_ text: String) -> Bool? {
+        if let thumb = thumb(text) { return thumb }
         let ignored = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
         let word = (text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text).lowercased().trimmingCharacters(in: ignored)
         if yes.contains(word) { return true }

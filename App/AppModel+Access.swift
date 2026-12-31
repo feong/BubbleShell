@@ -18,7 +18,7 @@ extension AppModel {
     /// 收消息用不用得上：打开了才需要读"信息"的消息库。
     var needsReading: Bool { settings.messaging.isReceiving }
 
-    /// 第一次打开收消息时，放好自带的指令，再带着去授权。
+    /// 第一次打开收消息时，放好自带的命令，再带着去授权。
     func receivingTurnedOn() {
         if settings.contacts.isEmpty { settingsTab = .messaging }
         addMessageCommands()

@@ -93,12 +93,25 @@ private struct ScriptRow: View {
     private var settings: ScriptSettings { model.settings[script: script.fileName] }
     private var missing: Int { model.settings.missingSettings(of: script).count }
 
+    /// 收 iMessage 但是没有哪条消息能运行它，或者有命令归了别的脚本。
+    private var conflict: String? {
+        guard settings.isEnabled, let message = settings.message else { return nil }
+        if !message.oldKeywords.isEmpty { return "不再认关键词，要改用命令" }
+        guard !message.allowed.isEmpty else { return nil }
+        let table = model.commandTable
+        if let command = script.commands.first(where: { table.occupant(of: $0, besides: script.fileName) != nil }) { return "命令“\(command)”重复了" }
+        return script.takesAnything && table.fallbackOccupant(besides: script.fileName) != nil ? "已经有脚本接其他所有消息了" : nil
+    }
+
     /// 什么时候运行：定时、消息、面板，都没有就是手动。
     private var subtitle: String {
         guard settings.isEnabled else { return "已停用" }
         if missing > 0 { return "还有 \(missing) 项设置没填" }
+        if let conflict { return conflict }
         var parts = settings.schedules.filter { !$0.isPaused }.prefix(1).map(\.spec.summary)
-        if let message = settings.message { parts.append(message.summary) }
+        if settings.message != nil {
+            if let command = script.commands.first { parts.append("命令“\(command)”") } else if script.takesAnything { parts.append("其他所有消息") }
+        }
         if let card = model.panelCards.first(where: { $0.id == script.fileName }) {
             parts.append("面板")
             let interval = card.item.interval.map(TimeInterval.init) ?? card.card?.refresh ?? 0
@@ -122,6 +135,8 @@ private struct ScriptRow: View {
             Spacer(minLength: 4)
             if missing > 0, settings.isEnabled {
                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).help("还有设置没填")
+            } else if let conflict {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help(conflict)
             } else if let outcome = model.latestRuns[script.fileName]?.outcome { OutcomeIcon(outcome: outcome) }
         }
         .padding(.vertical, 3)
@@ -132,16 +147,6 @@ private struct ScriptRow: View {
             Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
             Divider()
             Button("移到废纸篓", role: .destructive) { model.scriptToDelete = script }
-        }
-    }
-}
-
-extension MessageTrigger {
-    /// 列表里的一小行。
-    var summary: String {
-        switch kind {
-        case .command, .keyword: return words.first.map { "消息“\($0)”" } ?? "消息"
-        case .anything: return "其他所有消息"
         }
     }
 }

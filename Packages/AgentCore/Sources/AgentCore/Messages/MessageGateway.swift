@@ -15,10 +15,13 @@ public enum DeliveryStatus: String, Codable, Sendable {
 public struct SendReceipt: Equatable, Sendable {
     public var status: DeliveryStatus
     public var detail: String?
+    /// 这条消息在"信息"里的编号，对方点赞时靠它对上。
+    public var guid: String?
 
-    public init(status: DeliveryStatus, detail: String? = nil) {
+    public init(status: DeliveryStatus, detail: String? = nil, guid: String? = nil) {
         self.status = status
         self.detail = detail
+        self.guid = guid
     }
 
     /// 没发出去的原因。因为免打扰没发的不算。
@@ -69,14 +72,14 @@ public actor MessageGateway {
         }
 
         let deadline = Date().addingTimeInterval(confirmationTimeout)
-        var last = OutgoingStatus.notFound
+        var last = OutgoingRecord(status: .notFound)
         while Date() < deadline {
-            last = (try? await source.outgoingStatus(
+            last = (try? await source.outgoingRecord(
                 after: before, recipient: message.recipient, text: message.text
-            )) ?? .notFound
-            switch last {
-            case .delivered: return SendReceipt(status: .delivered)
-            case .sent: return SendReceipt(status: .sent)
+            )) ?? OutgoingRecord(status: .notFound)
+            switch last.status {
+            case .delivered: return SendReceipt(status: .delivered, guid: last.guid)
+            case .sent: return SendReceipt(status: .sent, guid: last.guid)
             case .failed(let code):
                 // 22 是最常见的一种：对方没有 iMessage，或地址不对。
                 let hint = code == 22 ? "对方可能没有开通 iMessage" : "“信息”报错"
@@ -85,7 +88,7 @@ public actor MessageGateway {
                 try? await Task.sleep(nanoseconds: UInt64(confirmationInterval * 1_000_000_000))
             }
         }
-        let detail = last == .pending ? "还在发送中" : "数据库里没有找到这条消息"
-        return SendReceipt(status: .unconfirmed, detail: detail)
+        let detail = last.status == .pending ? "还在发送中" : "数据库里没有找到这条消息"
+        return SendReceipt(status: .unconfirmed, detail: detail, guid: last.guid)
     }
 }

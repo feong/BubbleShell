@@ -14,10 +14,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var panel: [PanelItem] = []
     /// 几个脚本共用的变量。
     public var variables: [SharedVariable] = []
+    /// 每条命令排着哪些脚本，先用上的在前，只有第一个响应。见 CommandTable。
+    public var commandOrder: [String: [String]] = [:]
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case general, messaging, contacts, llm, api, agent, scripts, panel, variables }
+    enum CodingKeys: String, CodingKey { case general, messaging, contacts, llm, api, agent, scripts, panel, variables, commandOrder }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -30,6 +32,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         scripts = try c.value(.scripts, or: scripts)
         panel = try c.value(.panel, or: panel)
         variables = try c.value(.variables, or: variables)
+        commandOrder = try c.value(.commandOrder, or: commandOrder)
     }
 
     // MARK: 联系人
@@ -68,11 +71,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public mutating func forget(_ script: String) {
         scripts[script] = nil
         panel.removeAll { $0.script == script }
+        commandOrder = commandOrder.mapValues { $0.filter { $0 != script } }.filter { !$0.value.isEmpty }
     }
 
     public mutating func rename(_ script: String, to name: String) {
         scripts[name] = scripts.removeValue(forKey: script)
         for index in panel.indices where panel[index].script == script { panel[index].script = name }
+        // 换个名字不算后来的，占着的命令还是它的。
+        commandOrder = commandOrder.mapValues { $0.map { $0 == script ? name : $0 } }
     }
 
     /// 移除一个人时，把他从所有脚本的名单里也去掉。
@@ -137,7 +143,7 @@ public struct MessagingSettings: Codable, Equatable, Sendable {
     /// 收 iMessage 要读"信息"的数据库，需要系统授权，所以默认关着，用到时才打开。
     public var isReceiving = false
     public var opensMessagesAtLaunch = true
-    /// 比这更早的消息不处理，避免 Mac 睡醒后补跑几小时前的指令。
+    /// 比这更早的消息不处理，避免 Mac 睡醒后补跑几小时前的命令。
     public var maximumAgeSeconds = 600
     /// 每个人每分钟最多处理多少条。
     public var messagesPerMinute = 30

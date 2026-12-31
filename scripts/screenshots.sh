@@ -21,11 +21,13 @@ for name in 状态.sh 进程.sh 提醒.sh 免打扰.sh 恢复.sh 聊天.sh 帮�
   cp "$EXAMPLES/$name" "$WORK/Scripts/"
 done
 chmod 700 "$WORK/Scripts/"*
+sed -i '' -e '2s/$/|# @command 磁盘/' -e '2y/|/\n/' "$WORK/Scripts/磁盘提醒.sh"
+cp "$WORK/Scripts/磁盘提醒.sh" "$WORK/磁盘提醒.sh"
 sed -i '' -e "s|default=~/Documents|default=$FILES/文稿|" -e "s|default=~/Desktop|default=$FILES/备份|" "$WORK/Scripts/备份文件夹.sh"
 echo "一些内容" > "$FILES/文稿/笔记.txt"
 sqlite3 "$DB" <<'SQL'
 CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attributedBody BLOB, service TEXT, date INTEGER,
-  handle_id INTEGER, is_from_me INTEGER, item_type INTEGER, associated_message_type INTEGER);
+  handle_id INTEGER, is_from_me INTEGER, item_type INTEGER, associated_message_type INTEGER, associated_message_guid TEXT);
 CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
 CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, style INTEGER);
 CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
@@ -33,7 +35,7 @@ SQL
 
 ME=00000000-0000-0000-0000-000000000001
 FAMILY=00000000-0000-0000-0000-000000000002
-command() { echo "\"$1\": { \"isEnabled\": $2, \"message\": { \"kind\": \"$3\", \"words\": [$4], \"allowed\": [$5] } }"; }
+command() { echo "\"$1\": { \"isEnabled\": $2, \"message\": { \"allowed\": [$3] } }"; }
 cat > "$WORK/settings.json" <<JSON
 {
   "messaging": { "isReceiving": true, "opensMessagesAtLaunch": false },
@@ -42,19 +44,19 @@ cat > "$WORK/settings.json" <<JSON
     { "id": "$FAMILY", "name": "家人", "handle": "family@example.com", "isOwner": false }
   ],
   "scripts": {
-    $(command 状态.sh true command '"状态", "status"' "\"$ME\", \"$FAMILY\""),
-    $(command 进程.sh true command '"进程", "ps"' "\"$ME\""),
-    $(command 提醒.sh true command '"提醒", "remind"' "\"$ME\", \"$FAMILY\""),
-    $(command 免打扰.sh true command '"免打扰", "mute"' "\"$ME\""),
-    $(command 恢复.sh true command '"恢复", "unmute"' "\"$ME\""),
-    $(command 帮助.sh true command '"帮助", "help"' "\"$ME\", \"$FAMILY\""),
-    $(command 聊天.sh false anything '' "\"$ME\""),
-    $(command 命令.sh false command '"命令", "sh"' ''),
+    $(command 状态.sh true "\"$ME\", \"$FAMILY\""),
+    $(command 进程.sh true "\"$ME\""),
+    $(command 提醒.sh true "\"$ME\", \"$FAMILY\""),
+    $(command 免打扰.sh true "\"$ME\""),
+    $(command 恢复.sh true "\"$ME\""),
+    $(command 帮助.sh true "\"$ME\", \"$FAMILY\""),
+    $(command 聊天.sh false "\"$ME\""),
+    $(command 命令.sh false ''),
     "磁盘提醒.sh": {
       "schedules": [
         { "id": "00000000-0000-0000-0000-000000000011", "spec": { "cron": { "_0": "0 9 * * *" } }, "arguments": [], "isPaused": false }
       ],
-      "message": { "kind": "command", "words": ["磁盘"], "allowed": ["$ME"] }
+      "message": { "allowed": ["$ME"] }
     }
   },
   "panel": [ { "script": "磁盘.sh" }, { "script": "CPU.sh" }, { "script": "内存.sh" }, { "script": "网站状态.js" }, { "script": "组件一览.sh" } ],
@@ -92,8 +94,8 @@ INSERT INTO messages (run, date, direction, contact, person, text, via, problem)
   (9003, strftime('%s','now') - 89999, 'sent', '$FAMILY', '家人', 'Mac mini，已开机 3 天', NULL, NULL),
   (9001, strftime('%s','now') - 4996, 'sent', '$ME', '我的 iPhone', '备份没有运行：找不到移动硬盘。', NULL, NULL),
   (9002, strftime('%s','now') - 3000, 'received', '$ME', '我的 iPhone', '备份 文稿', NULL, NULL),
-  (9002, strftime('%s','now') - 2999, 'question', '$ME', '我的 iPhone', '“备份文件夹.sh”想问：要备份“文稿”（86 MB）到“桌面”吗？' || char(10) || '回复“是”或“否”。', NULL, NULL),
-  (9002, strftime('%s','now') - 2990, 'answer', '$ME', '我的 iPhone', '是', NULL, NULL),
+  (9002, strftime('%s','now') - 2999, 'question', '$ME', '我的 iPhone', '“备份文件夹.sh”想问：要备份“文稿”（86 MB）到“桌面”吗？' || char(10) || '给这条消息点 👍 或 👎，也可以回复“是”或“否”。', NULL, NULL),
+  (9002, strftime('%s','now') - 2990, 'answer', '$ME', '我的 iPhone', '👍', '点赞', NULL),
   (9002, strftime('%s','now') - 2986, 'sent', '$ME', '我的 iPhone', '已备份到 ~/Desktop/文稿.zip', NULL, NULL);
 INSERT INTO events (date, kind, person, text) VALUES (strftime('%s','now') - 600, 'blocked', '+15555550199', '不在白名单里');
 SQL
@@ -196,7 +198,7 @@ shot 11-agent-history
 press - "在编辑器里换回来"; sleep 2
 expect 磁盘提醒.sh "有没保存的修改" "没有把改之前的内容放进编辑器"
 keys s; sleep 1
-cmp "$EXAMPLES/磁盘提醒.sh" "$WORK/Scripts/磁盘提醒.sh" || fail "没有换回改之前的内容"
+cmp "$WORK/磁盘提醒.sh" "$WORK/Scripts/磁盘提醒.sh" || fail "没有换回改之前的内容"
 keys w
 
 # 对话页：补一条发送失败的，再点开一次运行看输出
@@ -211,6 +213,7 @@ pick - "我的 iPhone"
 expect - "没发出去：“信息”没有响应" "对话里没有标明发送失败"
 shot 10-chat
 expect - "免打扰，没有发" "对话里没有标明免打扰"
+expect - "点赞回答：👍" "对话里看不出是点赞回答的"
 press - "备份文件夹.sh"
 expect - "重试 3 次" "点开运行，没有看到输出"
 "$AX" scroll "$PID" - 0; sleep 1

@@ -128,6 +128,8 @@ public actor MessageCenter {
         guard settings.messaging.isReceiving, !seen.contains(message.guid) else { return }
         seen.append(message.guid)
         if seen.count > 500 { seen.removeFirst(seen.count - 500) }
+        // 点赞只用来回答提问。点在别处的和这里无关，不处理也不留记录。
+        if let target = message.tapped, await !questions.canTap(target) { return }
 
         // 以下几种都不回复，免得让陌生人知道这台 Mac 会应答；也不记内容，那是别人的私信。
         // 短信的发件号码可以伪造，所以只认 iMessage。
@@ -143,13 +145,13 @@ public actor MessageCenter {
             await history.log(.blocked, "来自群聊", person: contact.name)
             return
         }
-        // 自己刚发出去的又收到一遍，不是新的指令。
-        guard await !messenger.isEcho(message.text, from: contact.handle, now: now) else { return }
+        // 自己刚发出去的又收到一遍，不是新的命令。
+        if message.tapped == nil, await messenger.isEcho(message.text, from: contact.handle, now: now) { return }
 
         await messenger.remember(chat: message.chatGUID, for: contact.handle)
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let entry = await history.note(.received, text, with: contact.peer, date: now)
+        let entry = await history.note(.received, text, with: contact.peer, via: message.tapped == nil ? nil : ChatMessage.tapped, date: now)
         if now.timeIntervalSince(message.date) > TimeInterval(settings.messaging.maximumAgeSeconds) {
             await history.fail(entry, "太旧了，没有处理")
             // 积压很多条时只说一次。
@@ -168,12 +170,19 @@ public actor MessageCenter {
             await reply(rest, to: contact)
             return
         }
-        switch await questions.receive(text, from: contact.handle, now: now) {
+        let answer: QuestionCenter.Reply
+        if let target = message.tapped {
+            answer = await questions.receive(thumb: text, on: target, from: contact.handle)
+        } else {
+            answer = await questions.receive(text, from: contact.handle, now: now)
+        }
+        switch answer {
         case .accepted(let note, let run):
             await history.assign(entry, to: run, as: .answer)
             if let note { await reply(note, to: contact) }
         case .unclear(let explanation):
             await reply(explanation, to: contact)
+        case .notAnAnswer where message.tapped != nil: break
         case .notAnAnswer:
             await route(text, from: contact, entry: entry, now: now)
         }
@@ -181,9 +190,9 @@ public actor MessageCenter {
 
     /// entry 是这条消息在历史里的编号。
     private func route(_ text: String, from contact: Contact, entry: Int64, now: Date) async {
-        guard let match = MessageRouter.match(text, in: settings.scripts) else {
+        guard let match = MessageRouter.match(text, in: table) else {
             if MessageRouter.looksLikeCommand(text) {
-                await reply("没有这个指令。" + commandList(for: contact), to: contact)
+                await reply("没有这个命令。" + commandList(for: contact), to: contact)
             } else if !commands(for: contact).isEmpty, now.timeIntervalSince(hinted[contact.handle] ?? .distantPast) > 600 {
                 // 可能只是在和人聊天，所以隔一阵才提示一次。
                 hinted[contact.handle] = now
@@ -193,7 +202,7 @@ public actor MessageCenter {
         }
         guard settings[script: match.script].message?.allowed.contains(contact.id) == true else {
             await history.fail(entry, "没有允许这个人用“\(match.script)”")
-            // 对"其他所有消息"说没有权限会很奇怪，像是在偷听聊天。
+            // 对不是命令的话说没有权限会很奇怪，像是在偷听聊天。
             if match.command != nil { await reply("你不能用“\(match.command ?? "")”。可以在 Mac 上的 BubbleShell 里打开。", to: contact) }
             return
         }
@@ -230,27 +239,27 @@ public actor MessageCenter {
         await messenger.reply(text, to: contact.handle, because: .expected, in: run)
     }
 
-    // MARK: 能用的指令
+    // MARK: 能用的命令
 
-    /// 这个人能用的指令和说明：先是指令名，再是关键词，最后是接其他话的那一个。
+    /// 脚本随时可能在别处改过，所以每次都重新看一遍。
+    private var table: CommandTable { CommandTable(scripts: library.list(), settings: settings) }
+
+    /// 这个人能用的命令和说明，最后是接其他话的那一个。
     private func commands(for contact: Contact) -> [(word: String, summary: String)] {
+        let table = self.table
         let summaries = Dictionary(library.list().map { ($0.fileName, $0.summary) }, uniquingKeysWith: { first, _ in first })
-        var groups: [MessageTrigger.Kind: [(word: String, summary: String)]] = [:]
-        for (name, script) in settings.scripts.sorted(by: { $0.key < $1.key }) {
-            guard script.isEnabled, let trigger = script.message, trigger.allowed.contains(contact.id), let summary = summaries[name] else { continue }
-            switch trigger.kind {
-            case .command: if let word = trigger.words.first { groups[.command, default: []].append((word, summary)) }
-            case .keyword: if let word = trigger.words.first { groups[.keyword, default: []].append(("带“\(word)”的话", summary)) }
-            case .anything: groups[.anything] = groups[.anything] ?? [("其他的话", summary)]
-            }
-        }
-        return MessageTrigger.Kind.allCases.flatMap { groups[$0] ?? [] }
+        func isAllowed(_ script: String) -> Bool { settings[script: script].message?.allowed.contains(contact.id) ?? false }
+        // 一个脚本有几条命令时，只列第一条。
+        var listed: Set<String> = []
+        var result = table.commands.filter { isAllowed($0.script) && listed.insert($0.script).inserted }.map { ($0.word, summaries[$0.script] ?? "") }
+        if let fallback = table.fallback, isAllowed(fallback) { result.append(("其他的话", summaries[fallback] ?? "")) }
+        return result
     }
 
     /// bubble commands 输出的就是它。
     public func commandList(for contact: Contact) -> String {
         let commands = commands(for: contact)
-        guard !commands.isEmpty else { return "现在没有你能用的指令。" }
-        return "能用的指令：\n" + commands.map { $0.summary.isEmpty ? $0.word : "\($0.word)：\($0.summary)" }.joined(separator: "\n")
+        guard !commands.isEmpty else { return "现在没有你能用的命令。" }
+        return "能用的命令：\n" + commands.map { $0.summary.isEmpty ? $0.word : "\($0.word)：\($0.summary)" }.joined(separator: "\n")
     }
 }

@@ -16,7 +16,7 @@ final class SupportTests: XCTestCase {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
         var settings = Harness.settings
-        settings.allow([Harness.owner], "a.sh", words: ["备份"])
+        settings.allow([Harness.owner], "a.sh")
         settings[script: "a.sh"].schedules = [ScriptSchedule(spec: .every(seconds: 60), arguments: ["a b"])]
         settings.setOnPanel("a.sh", true)
         try JSONFile.save(settings, to: file)
@@ -40,18 +40,20 @@ final class SupportTests: XCTestCase {
 
     func testRenamingAndForgettingScripts() {
         var settings = Harness.settings
-        settings.allow([Harness.owner, Harness.friend], "a.sh", words: ["a"])
+        settings.allow([Harness.owner, Harness.friend], "a.sh")
         settings.setOnPanel("a.sh", true)
         settings.setOnPanel("a.sh", true)
+        settings.commandOrder = ["a": ["a.sh", "c.sh"], "b": ["c.sh"], "c": ["a.sh"]]
         settings.rename("a.sh", to: "b.sh")
         XCTAssertEqual(settings.panel.map(\.script), ["b.sh"])
-        XCTAssertEqual(settings[script: "b.sh"].message?.words, ["a"])
+        XCTAssertEqual(settings.commandOrder, ["a": ["b.sh", "c.sh"], "b": ["c.sh"], "c": ["b.sh"]])
         XCTAssertNil(settings[script: "a.sh"].message)
         settings.remove(Harness.friend)
         XCTAssertEqual(settings[script: "b.sh"].message?.allowed, [Harness.owner.id])
         settings.forget("b.sh")
         XCTAssertTrue(settings.scripts.isEmpty)
         XCTAssertTrue(settings.panel.isEmpty)
+        XCTAssertEqual(settings.commandOrder, ["a": ["c.sh"], "b": ["c.sh"]])
     }
 
     func testTokens() {

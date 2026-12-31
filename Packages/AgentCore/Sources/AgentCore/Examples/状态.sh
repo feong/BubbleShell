@@ -1,5 +1,7 @@
 #!/bin/bash
 # 看这台 Mac 的状态
+# @command 状态
+# @command status
 echo "$(scutil --get ComputerName 2>/dev/null || hostname)，macOS $(sw_vers -productVersion)"
 uptime | sed -E 's/^.* up +/已开机 /; s/, *[0-9]+ users?.*load averages?: */，负载 /'
 

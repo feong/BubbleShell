@@ -1,5 +1,6 @@
 #!/usr/bin/osascript -l JavaScript
 // 几个网站能不能打开，要多久
+// @command 网站
 // @setting SITES text 看哪些网站？用空格隔开 default="github.com www.apple.com www.wikipedia.org"
 // 系统自带的 JavaScript 就能写，输出 JSON 用 JSON.stringify，不用自己拼。
 const setting = (name) => ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey(name));

@@ -36,7 +36,7 @@ struct ScriptDetail: View {
             }
             ScriptSettingsSection(script: script)
             schedule
-            MessageTriggerSection(script: name, settings: settings)
+            MessageTriggerSection(script: script, settings: settings)
             panel
             more
             ScriptHistory(script: name)
@@ -47,7 +47,7 @@ struct ScriptDetail: View {
         .confirmationDialog("把“\(name)”恢复成刚带来的样子？", isPresented: $isConfirmingRestore) {
             Button("恢复原样") { if let item = LibraryScript.named(name) { Task { await model.restore(item) } } }
         } message: {
-            Text("你对内容的修改会丢掉，触发方式和谁能用不变。")
+            Text("你对内容的修改会丢掉，包括命令的名字。填过的设置、定时和谁能用不变。")
         }
     }
 
@@ -202,65 +202,82 @@ struct ScriptDetail: View {
     }
 }
 
-/// 收到什么消息就运行，谁能用。
+/// 收不收 iMessage。认哪些命令写在脚本里，这里只列出来，重复的标明归了谁。
 private struct MessageTriggerSection: View {
-    let script: String
+    let script: ScriptInfo
     @Binding var settings: ScriptSettings
 
     @EnvironmentObject private var model: AppModel
     @Environment(\.openSettings) private var openSettings
-    @State private var words = ""
 
+    private var name: String { script.fileName }
+    private var isDeclared: Bool { !script.commands.isEmpty || script.takesAnything }
     /// 能执行任意命令的，放出去之前要说清楚。
-    private var isDangerous: Bool { LibraryScript.named(script)?.isDangerous ?? false }
+    private var isDangerous: Bool { LibraryScript.named(name)?.isDangerous ?? false }
+    /// 白名单里只有你自己时，不用再选谁能用，打开就是给你用。
+    private var onlyOwner: Contact? { model.settings.contacts.count == 1 ? model.settings.owner : nil }
+
+    private var isOn: Bool {
+        guard let message = settings.message else { return false }
+        return onlyOwner.map { message.allowed.contains($0.id) } ?? true
+    }
 
     var body: some View {
         Section {
-            Toggle("收到 iMessage 时运行", isOn: Binding(get: { settings.message != nil }, set: turn))
-            if let message = settings.message { details(message) }
-        } footer: {
-            if settings.message != nil {
-                VStack(alignment: .leading, spacing: 4) {
-                    if !model.settings.messaging.isReceiving {
-                        HStack(spacing: 4) {
-                            Text("现在没有打开收 iMessage。").foregroundStyle(.orange)
-                            Button("去打开") {
-                                model.settingsTab = .messaging
-                                openSettings()
-                            }
-                            .buttonStyle(.link)
-                        }
-                    } else if let conflict {
-                        Text("“\(conflict.word)”也是“\(conflict.script)”的，收到时只会运行其中一个。").foregroundStyle(.orange)
-                    }
-                    Text("消息的内容当作参数交给脚本，脚本的输出发回给对方。只有勾上的人能用。")
-                }
-                .note()
+            Toggle("收到 iMessage 时运行", isOn: Binding(get: { isOn }, set: turn))
+                .disabled(!isDeclared && !isOn)
+                .accessibilityIdentifier("script.message")
+            if let words = settings.message?.oldKeywords, !words.isEmpty { oldKeywords(words) }
+            ForEach(script.commands, id: \.self) { command in
+                CommandRow(command: command, usage: script.usage, occupant: model.commandTable.occupant(of: command, besides: name))
+                    .foregroundStyle(isOn ? .primary : .secondary)
             }
+            if script.takesAnything {
+                CommandRow(command: nil, usage: "", occupant: model.commandTable.fallbackOccupant(besides: name))
+                    .foregroundStyle(isOn ? .primary : .secondary)
+            }
+            if isOn, onlyOwner == nil { people }
+            if isOn, isDangerous {
+                Label("能用它的人，等于能完全控制这台 Mac。", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange).font(.callout)
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if isOn, !model.settings.messaging.isReceiving {
+                    HStack(spacing: 4) {
+                        Text("现在没有打开收 iMessage。").foregroundStyle(.orange)
+                        Button("去打开", action: openMessaging).buttonStyle(.link)
+                    }
+                }
+                if !isDeclared {
+                    Text("脚本里还没有声明命令。点“编辑”，在开头加一行“# @command 名字”，发这个名字就能运行它。")
+                } else if isOn, script.commands.isEmpty {
+                    Text("没对上任何命令的消息都交给它，脚本的输出发回给对方。")
+                } else if isOn {
+                    Text("命令后面空一格写参数，脚本的输出发回给对方。命令写在脚本开头，要改就点“编辑”。")
+                }
+            }
+            .note()
         }
-        .onAppear { words = settings.message?.words.joined(separator: " ") ?? "" }
     }
 
-    @ViewBuilder private func details(_ message: MessageTrigger) -> some View {
-        Picker("什么样的消息", selection: Binding(get: { message.kind }, set: { settings.message?.kind = $0 })) {
-            ForEach(MessageTrigger.Kind.allCases) { Text($0.title).tag($0) }
-        }
-        if message.kind != .anything {
-            TextField(
-                message.kind == .command ? "指令名" : "关键词", text: $words,
-                prompt: Text("可以写几个，用空格隔开")
+    /// 0.4.0 里靠关键词运行的，说一次为什么现在不运行了。
+    private func oldKeywords(_ words: [String]) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Label(
+                "以前消息里有\(words.map { "“\($0)”" }.joined())就会运行它，现在只认命令，不再认关键词。",
+                systemImage: "exclamationmark.triangle"
             )
-            .onChange(of: words) { _, text in
-                settings.message?.words = text.split { $0.isWhitespace || "、，,".contains($0) }.map(String.init)
-            }
+            .foregroundStyle(.orange)
+            Spacer()
+            Button("知道了") { settings.message?.oldKeywords = [] }
         }
+        .font(.callout)
+    }
+
+    @ViewBuilder private var people: some View {
         if model.settings.contacts.isEmpty {
-            LabeledContent("谁能用") {
-                Button("添加联系人…") {
-                    model.settingsTab = .messaging
-                    openSettings()
-                }
-            }
+            LabeledContent("谁能用") { Button("添加联系人…", action: openMessaging) }
         } else {
             LabeledContent("谁能用") {
                 VStack(alignment: .trailing, spacing: 6) {
@@ -270,10 +287,11 @@ private struct MessageTriggerSection: View {
                 }
             }
         }
-        if isDangerous {
-            Label("能用它的人，等于能完全控制这台 Mac。", systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange).font(.callout)
-        }
+    }
+
+    private func openMessaging() {
+        model.settingsTab = .messaging
+        openSettings()
     }
 
     private func turn(_ isOn: Bool) {
@@ -281,9 +299,9 @@ private struct MessageTriggerSection: View {
             settings.message = nil
             return
         }
-        words = (script as NSString).deletingPathExtension.replacingOccurrences(of: " ", with: "")
-        let allowed = isDangerous ? [] : Set([model.settings.owner?.id].compactMap { $0 })
-        settings.message = MessageTrigger(words: [words], allowed: allowed)
+        // 人多的时候，能执行任意命令的要你自己勾给谁用。
+        let owner = isDangerous ? onlyOwner : model.settings.owner
+        settings.message = MessageTrigger(allowed: Set([owner?.id].compactMap { $0 }))
     }
 
     private func isAllowed(_ contact: Contact) -> Binding<Bool> {
@@ -294,16 +312,34 @@ private struct MessageTriggerSection: View {
             }
         )
     }
+}
 
-    /// 别的脚本也用了同一个指令名。
-    private var conflict: (word: String, script: String)? {
-        func plain(_ word: String) -> String { word.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/／")) }
-        guard let message = settings.message, message.kind == .command else { return nil }
-        for (other, options) in model.settings.scripts.sorted(by: { $0.key < $1.key }) where other != script && options.isEnabled {
-            guard let theirs = options.message, theirs.kind == .command else { continue }
-            if let word = message.words.first(where: { word in theirs.words.contains { plain($0) == plain(word) } }) { return (word, other) }
+/// 一条命令和它的参数。command 为 nil 时，是没对上命令的其他所有消息。
+private struct CommandRow: View {
+    let command: String?
+    let usage: String
+    /// 先用了它的那个脚本。
+    let occupant: String?
+
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let command {
+                Text(command).font(.body.monospaced()).strikethrough(occupant != nil)
+                if !usage.isEmpty { Text(usage).foregroundStyle(.secondary).lineLimit(1) }
+            } else {
+                Text("其他所有消息").strikethrough(occupant != nil)
+            }
+            Spacer(minLength: 8)
+            if let occupant {
+                Label("“\(occupant)”先用了，这里不响应", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange).font(.callout).lineLimit(1).truncationMode(.middle)
+                Button("去看看") { model.showScript(occupant) }.buttonStyle(.link).font(.callout)
+            }
         }
-        return nil
+        .textSelection(.enabled)
+        .accessibilityElement(children: .contain)
     }
 }
 

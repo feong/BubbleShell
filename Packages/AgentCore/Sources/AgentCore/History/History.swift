@@ -105,14 +105,16 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
         }
     }
 
+    public static let tapped = "点赞"
+
     public var id: Int64
-    /// 属于哪次运行。nil 表示和脚本无关，例如指令列表、提醒。
+    /// 属于哪次运行。nil 表示和脚本无关，例如命令列表、提醒。
     public var run: Int64?
     public var date: Date
     public var direction: Direction
     public var peer: Peer
     public var text: String
-    /// 不是这个人发的、也不是脚本发的，是从哪里来的，例如"局域网接口"。
+    /// 不是这个人发的、也不是脚本发的，是从哪里来的，例如"局域网接口"。不是发来的消息而是点的赞时，是 tapped。
     public var via: String?
     /// 没发出去或者没有处理的原因。
     public var problem: String?
@@ -138,8 +140,11 @@ public enum ChatEntry: Identifiable, Equatable, Sendable {
     }
 }
 
-/// AI 工具新建或改了一个脚本。
+/// AI 工具新建或改了一个脚本，或者更新后第一次打开时 BubbleShell 自己改的。
 public struct ScriptEdit: Identifiable, Equatable, Sendable {
+    /// BubbleShell 自己改的，author 是它。
+    public static let update = "BubbleShell 更新时"
+
     public var id: Int64
     public var date: Date
     public var script: String

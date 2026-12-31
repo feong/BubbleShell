@@ -10,18 +10,30 @@ public struct ScriptInfo: Identifiable, Equatable, Sendable {
     public var parameters: [ScriptParameter]
     /// 开头用 @setting 声明的设置项。
     public var settings: [ScriptSetting]
-    /// 写得不对的 @param 和 @setting，给写脚本的人看。
+    /// 开头用 @command 声明的命令：iMessage 以其中一个开头时，就运行它。
+    public var commands: [String]
+    /// 开头写了 @anything：没对上命令的消息也交给它。
+    public var takesAnything: Bool
+    /// 写得不对的声明，给写脚本的人看。
     public var problems: [String]
+
+    /// 命令后面怎么写参数，可以不写的放在方括号里。
+    public var usage: String { parameters.map { $0.fallback == nil ? $0.name : "[\($0.name)]" }.joined(separator: " ") }
 
     /// 不带扩展名的名字，显示用。
     public var name: String { url.deletingPathExtension().lastPathComponent }
 
-    public init(fileName: String, summary: String, url: URL, parameters: [ScriptParameter] = [], settings: [ScriptSetting] = [], problems: [String] = []) {
+    public init(
+        fileName: String, summary: String, url: URL, parameters: [ScriptParameter] = [], settings: [ScriptSetting] = [],
+        commands: [String] = [], takesAnything: Bool = false, problems: [String] = []
+    ) {
         self.fileName = fileName
         self.summary = summary
         self.url = url
         self.parameters = parameters
         self.settings = settings
+        self.commands = commands
+        self.takesAnything = takesAnything
         self.problems = problems
     }
 }
@@ -181,7 +193,10 @@ public struct ScriptLibrary: Sendable {
         return info(of: url, content: (try? handle.read(upToCount: maximumHeader)) ?? Data())
     }
 
-    /// 读开头的注释：第一行是说明，@param 开头的是参数，@setting 开头的是设置项。编辑器里没保存的也这样读。
+    /// 一行注释以什么开头，不是注释就是 nil。
+    static func commentMarker(of line: String) -> String? { ["#", "//", "--"].first { line.hasPrefix($0) } }
+
+    /// 读开头的注释：第一行是说明，@param 是参数，@setting 是设置项，@command 和 @anything 是收到什么消息时运行。编辑器里没保存的也这样读。
     public static func info(of url: URL, content: Data) -> ScriptInfo {
         var info = ScriptInfo(fileName: url.lastPathComponent, summary: "", url: url)
         // 截断处可能正好在一个汉字中间，所以不能要求整段都是有效的 UTF-8；二进制文件不会有注释。
@@ -191,7 +206,7 @@ public struct ScriptLibrary: Sendable {
         for (index, line) in lines.enumerated() {
             let text = line.trimmingCharacters(in: .whitespaces)
             if text.isEmpty || (index == 0 && text.hasPrefix("#!")) { continue }
-            guard let marker = ["#", "//", "--"].first(where: { text.hasPrefix($0) }) else { break }
+            guard let marker = commentMarker(of: text) else { break }
             let comment = text.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
             let words = comment.split(maxSplits: 1, whereSeparator: \.isWhitespace)
             let rest = words.count > 1 ? String(words[1]) : ""
@@ -205,6 +220,11 @@ public struct ScriptLibrary: Sendable {
                     let setting = try ScriptSetting.parse(rest)
                     if info.settings.contains(where: { $0.name == setting.name }) { throw ReasonError("设置项“\(setting.name)”写了两次") }
                     info.settings.append(setting)
+                case "@command":
+                    info.commands.append(try CommandTable.parse(rest, existing: info.commands))
+                case "@anything":
+                    guard rest.isEmpty else { throw ReasonError("后面不用写别的，它接的就是没对上命令的所有消息") }
+                    info.takesAnything = true
                 default:
                     if info.summary.isEmpty { info.summary = comment }
                 }

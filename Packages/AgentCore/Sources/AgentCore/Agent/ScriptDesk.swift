@@ -54,7 +54,8 @@ public actor ScriptDesk {
             var parts = [script.summary.isEmpty ? "没有说明" : script.summary]
             if !script.parameters.isEmpty { parts.append("参数：" + script.parameters.map(Self.describe).joined(separator: "、")) }
             if !script.settings.isEmpty { parts.append("设置项：" + settings.resolve(script).map(Self.describe).joined(separator: "、")) }
-            if let uses = uses(of: script.fileName) { parts.append(uses) }
+            if let commands = commands(of: script) { parts.append(commands) }
+            if let uses = uses(of: script) { parts.append(uses) }
             return "- \(script.fileName)：" + parts.joined(separator: "；")
         }.joined(separator: "\n")
     }
@@ -93,13 +94,26 @@ public actor ScriptDesk {
         return "\(item.setting.name)（\(kind)，\(state)）"
     }
 
+    /// 声明了收到什么消息时运行，有没有被别的脚本先用。
+    private func commands(of script: ScriptInfo) -> String? {
+        guard !script.commands.isEmpty || script.takesAnything else { return nil }
+        let table = CommandTable(scripts: library.list(), settings: settings)
+        var words = script.commands.map { word in
+            table.occupant(of: word, besides: script.fileName).map { "\(word)（“\($0)”先用了，收到时不会运行这个脚本，换一个名字）" } ?? word
+        }
+        if script.takesAnything {
+            words.append("其他所有消息" + (table.fallbackOccupant(besides: script.fileName).map { "（已经归“\($0)”，不会交给这个脚本）" } ?? ""))
+        }
+        return "命令：" + words.joined(separator: "、") + (settings[script: script.fileName].message == nil ? "，但收 iMessage 的开关没打开，只有用户能开" : "")
+    }
+
     /// 现在会怎么自动运行。只说有没有，不说是谁。
-    private func uses(of script: String) -> String? {
-        let options = settings[script: script]
+    private func uses(of script: ScriptInfo) -> String? {
+        let options = settings[script: script.fileName]
         let schedules = options.schedules.filter { !$0.isPaused }.map(\.spec.summary)
         var uses = schedules.isEmpty ? [] : ["定时（\(schedules.joined(separator: "、"))）"]
-        if options.message != nil { uses.append("收到消息时") }
-        if settings.isOnPanel(script) { uses.append("在面板上刷新时") }
+        if options.message != nil, !script.commands.isEmpty || script.takesAnything { uses.append("收到消息时") }
+        if settings.isOnPanel(script.fileName) { uses.append("在面板上刷新时") }
         guard !uses.isEmpty else { return nil }
         return "会自动运行：" + uses.joined(separator: "、") + (options.isEnabled ? "" : "，但现在停用了")
     }
@@ -107,13 +121,11 @@ public actor ScriptDesk {
     private func read(_ name: String) throws -> String {
         let script = try library.find(name)
         let document = try ScriptDocument(opening: script.url)
-        return """
-        文件名：\(script.fileName)
-        版本：\(document.version)
-        \(uses(of: script.fileName) ?? "没有设自动运行")
-        \(script.settings.isEmpty ? "" : "设置项：" + settings.resolve(script).map(Self.describe).joined(separator: "、") + "\n")        \(script.problems.map { "写错的地方：\($0)\n" }.joined())下面是完整内容：
-        \(document.savedText)
-        """
+        var lines = ["文件名：\(script.fileName)", "版本：\(document.version)", uses(of: script) ?? "没有设自动运行"]
+        if let commands = commands(of: script) { lines.append(commands) }
+        if !script.settings.isEmpty { lines.append("设置项：" + settings.resolve(script).map(Self.describe).joined(separator: "、")) }
+        lines += script.problems.map { "写错的地方：\($0)" }
+        return (lines + ["下面是完整内容：", document.savedText]).joined(separator: "\n")
     }
 
     // MARK: 写
@@ -146,7 +158,8 @@ public actor ScriptDesk {
             let names = missing.map { $0.question == $0.name ? $0.name : "\($0.question)（\($0.name)）" }.joined(separator: "、")
             lines.append("还有 \(missing.count) 项设置没填：\(names)。请用户在 BubbleShell 里这个脚本的页面上填，填好以前不会自动运行。")
         }
-        if let uses = uses(of: name) { lines.append("\(uses)。\(missing.isEmpty ? "改动已经生效。" : "")") }
+        if let commands = commands(of: script) { lines.append(commands + "。") }
+        if let uses = uses(of: script) { lines.append("\(uses)。\(missing.isEmpty ? "改动已经生效。" : "")") }
         return lines.joined(separator: "\n")
     }
 

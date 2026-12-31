@@ -15,7 +15,7 @@ struct MessagingTab: View {
                     let health = model.messagingHealth
                     LabeledContent("现在", value: health.text)
                     if !missing.isEmpty {
-                        LabeledContent("自带的指令少了 \(missing.count) 个") { Button("放回来") { model.addMessageCommands() } }
+                        LabeledContent("自带的命令少了 \(missing.count) 个") { Button("放回来") { model.addMessageCommands() } }
                     }
                 }
             } footer: {
@@ -26,7 +26,7 @@ struct MessagingTab: View {
                 QuietControl(script: nil)
                 ForEach(model.quiet.scripts.keys.sorted(), id: \.self) { QuietControl(script: $0, title: $0) }
             } footer: {
-                Text("只拦脚本、定时和接口主动发给你的消息。你从 iPhone 发的指令照常回复，提醒也照常发。没发的记在历史里，恢复时汇总成一条告诉你。").note()
+                Text("只拦脚本、定时和接口主动发给你的消息。你从 iPhone 发的命令照常回复，提醒也照常发。没发的记在历史里，恢复时汇总成一条告诉你。").note()
             }
 
             ForEach(model.settings.contacts) { ContactSection(contact: $0) }
@@ -87,7 +87,7 @@ private struct ContactSection: View {
             }
             if scripts.isEmpty {
                 LabeledContent("能用的脚本", value: "还没有由消息触发的脚本")
-            } else {
+            } else if model.settings.contacts.count > 1 || !contact.isOwner {
                 DisclosureGroup("能用的脚本：\(scripts.filter(isAllowed).count) 个") {
                     ForEach(scripts, id: \.self) { script in
                         Toggle(isOn: allows(script)) {
@@ -188,9 +188,9 @@ private struct AddContact: View {
         settings.contacts.append(contact)
         if contact.isOwner {
             if settings.api.defaultRecipient.isEmpty { settings.api.defaultRecipient = normalized }
-            // 自带的指令先放进来、后加的联系人，也要能用。能执行任意命令的除外。
-            for item in LibraryScript.all(in: .messages) where !item.isDangerous && settings.scripts[item.fileName]?.message?.allowed.isEmpty ?? false {
-                settings[script: item.fileName].message?.allowed = [contact.id]
+            // 先打开了收消息、后加的联系人，也要能用。能执行任意命令的除外。
+            for (name, script) in settings.scripts where script.message?.allowed.isEmpty ?? false && LibraryScript.named(name)?.isDangerous != true {
+                settings.scripts[name]?.message?.allowed = [contact.id]
             }
         }
         model.settings = settings

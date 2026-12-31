@@ -1,5 +1,6 @@
 #!/bin/bash
 # 内存占用的卡片
+# @command 内存
 total=$(sysctl -n hw.memsize)
 vm_stat | awk -v total="$total" '
   /page size of/ {page = $8}

@@ -17,7 +17,7 @@ source scripts/ui.sh
 echo '{ "messaging": { "opensMessagesAtLaunch": false } }' > "$WORK/settings.json"
 sqlite3 "$DB" <<'SQL'
 CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attributedBody BLOB, service TEXT, date INTEGER,
-  handle_id INTEGER, is_from_me INTEGER, item_type INTEGER, associated_message_type INTEGER);
+  handle_id INTEGER, is_from_me INTEGER, item_type INTEGER, associated_message_type INTEGER, associated_message_guid TEXT);
 CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
 CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, style INTEGER);
 CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
@@ -35,12 +35,12 @@ shot guide-0-first-run
 guide_shown && fail "没有用到 iMessage，却弹出了授权引导"
 [ ! -e "$WORK/cursor.json" ] || fail "没有打开收 iMessage，却读了消息库"
 
-# 在设置里打开收 iMessage：引导弹出来，自带的指令放好，能执行任意命令的那个是关着的
+# 在设置里打开收 iMessage：引导弹出来，自带的命令放好，能执行任意命令的那个是关着的
 keys , "command down" 2
 press - iMessage
 press - messaging.receive
 wait_guide "打开收 iMessage 后，引导没有自动弹出"
-[ -x "$WORK/Scripts/状态.sh" ] || fail "自带的指令没有放进来"
+[ -x "$WORK/Scripts/状态.sh" ] || fail "自带的命令没有放进来"
 sleep 1
 plutil -extract scripts json -o - "$WORK/settings.json" | python3 -c '
 import json, sys

@@ -1,5 +1,6 @@
 #!/bin/bash
 # 把一个文件夹打包到另一个地方，运行前问清楚
+# @command 备份
 # @param 从哪里 text 备份哪个文件夹？ default=~/Documents
 # @param 到哪里 text 放到哪个文件夹？ default=~/Desktop
 set -euo pipefail

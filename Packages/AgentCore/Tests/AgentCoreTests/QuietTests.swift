@@ -100,12 +100,12 @@ final class QuietSendingTests: XCTestCase {
 
     private func harness(_ change: (inout AppSettings) -> Void = { _ in }) throws -> Harness {
         var settings = Harness.settings
-        settings.allow([Harness.owner, Harness.friend], "a.sh", words: ["a"])
+        settings.allow([Harness.owner, Harness.friend], "a.sh")
         settings[script: "a.sh"].report = .always
         settings[script: "b.sh"].report = .always
         change(&settings)
         let harness = try Harness(settings: settings)
-        try harness.add("a.sh")
+        try harness.add("a.sh", command: "a")
         try harness.add("b.sh")
         addTeardownBlock { harness.cleanUp() }
         return harness
@@ -124,7 +124,7 @@ final class QuietSendingTests: XCTestCase {
         XCTAssertNil(messages.first?.problem)
         XCTAssertTrue(messages.first?.text.contains("ok") ?? false)
 
-        // 我发的指令、写错的指令，都照常回复。
+        // 我发的命令、写错的命令，都照常回复。
         await harness.receive("a")
         await harness.receive("/没有这个")
         await harness.receive("a", from: Harness.friend)

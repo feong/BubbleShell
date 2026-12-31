@@ -84,8 +84,8 @@ struct AgentTool {
         AgentTool(
             kind: .create, name: "create_script", title: "新建脚本",
             description: """
-            新建一个脚本，已经有同名的会失败。开头第一行注释就是它的说明，@param 声明参数，@setting 声明设置项。\
-            新建的脚本不会自己运行；定时、收到什么消息时运行、谁能用、放不放在面板上，都要请用户在 BubbleShell 里设，你改不了。
+            新建一个脚本，已经有同名的会失败。开头第一行注释就是它的说明，@param 声明参数，@setting 声明设置项，@command 声明 iMessage 命令。\
+            新建的脚本不会自己运行；定时、收不收 iMessage、谁能用、放不放在面板上，都要请用户在 BubbleShell 里设，你改不了。
             """,
             inputs: [
                 .text("name", "文件名，带扩展名，例如 备份.sh、天气.py。不能是路径"),

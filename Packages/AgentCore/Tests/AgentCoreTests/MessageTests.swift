@@ -2,39 +2,34 @@ import XCTest
 @testable import AgentCore
 
 final class MessageRouterTests: XCTestCase {
-    private func scripts(_ list: [(String, MessageTrigger.Kind, [String])]) -> [String: ScriptSettings] {
-        var result: [String: ScriptSettings] = [:]
-        for (name, kind, words) in list {
-            var settings = ScriptSettings()
-            settings.message = MessageTrigger(kind: kind, words: words)
-            result[name] = settings
+    /// 都打开了收 iMessage 的几个脚本。
+    private func table(_ list: [(name: String, commands: [String], takesAnything: Bool)]) -> CommandTable {
+        var settings = AppSettings()
+        let scripts = list.map { item in
+            settings[script: item.name].message = MessageTrigger(allowed: [Harness.owner.id])
+            return ScriptInfo(
+                fileName: item.name, summary: "", url: URL(fileURLWithPath: "/\(item.name)"), commands: item.commands, takesAnything: item.takesAnything
+            )
         }
-        return result
+        return CommandTable(scripts: scripts, settings: settings)
     }
 
-    func testCommandsKeywordsAndEverythingElse() {
-        var all = scripts([
-            ("备份.sh", .command, ["备份", "/backup"]), ("天气.sh", .keyword, ["天气", "明天天气"]),
-            ("空气.sh", .keyword, ["空气"]), ("聊天.sh", .anything, [])
-        ])
+    /// 和命令行一样：就一个词，或者词后面空格加参数。
+    func testACommandIsOneWordThenItsArguments() {
+        let all = table([("备份.sh", ["备份", "backup"], false), ("聊天.sh", [], true)])
         func match(_ text: String) -> String? {
             MessageRouter.match(text, in: all).map { "\($0.script)|\($0.command ?? "")|\($0.text)" }
         }
         XCTAssertEqual(match("备份"), "备份.sh|备份|")
         XCTAssertEqual(match("／备份  照片 7"), "备份.sh|备份|照片 7")
-        XCTAssertEqual(match("BACKUP x"), "备份.sh|/backup|x")
-        // 只是开头几个字一样，不算指令。
+        XCTAssertEqual(match("ＢACKUP\nx"), "备份.sh|backup|x")
+        // 没有空格就是另一个词，不算命令。
         XCTAssertEqual(match("备份了没有"), "聊天.sh||备份了没有")
-        XCTAssertEqual(match("今天天气怎么样，空气好吗"), "天气.sh||今天天气怎么样，空气好吗")
-        XCTAssertEqual(match("你好"), "聊天.sh||你好")
-        // 后面直接跟着时间，没空格也认；别的话不认。
-        XCTAssertEqual(match("备份2小时"), "备份.sh|备份|2小时")
-        XCTAssertEqual(match("/备份18：30 照片"), "备份.sh|备份|18:30 照片")
-        XCTAssertEqual(match("备份3天前的吗"), "聊天.sh||备份3天前的吗")
+        XCTAssertEqual(match("备份2小时"), "聊天.sh||备份2小时")
+        XCTAssertEqual(match("今天 备份"), "聊天.sh||今天 备份")
         // 斜杠开头写错了，不能当成聊天。
         XCTAssertNil(match("/备分"))
-        all["聊天.sh"]?.isEnabled = false
-        XCTAssertNil(match("你好"))
+        XCTAssertNil(MessageRouter.match("你好", in: table([("备份.sh", ["备份"], false)])))
     }
 
     func testArguments() {
@@ -54,10 +49,10 @@ final class MessageRouterTests: XCTestCase {
 final class MessageCenterTests: XCTestCase {
     private func harness(_ change: (inout AppSettings) -> Void = { _ in }) throws -> Harness {
         var settings = Harness.settings
-        settings.allow([Harness.owner], "备份.sh", words: ["备份"])
+        settings.allow([Harness.owner], "备份.sh")
         change(&settings)
         let harness = try Harness(settings: settings)
-        try harness.add("备份.sh", "#!/bin/bash\n# 备份文稿\n")
+        try harness.add("备份.sh", "#!/bin/bash\n# 备份文稿\n", command: "备份")
         addTeardownBlock { harness.cleanUp() }
         return harness
     }
@@ -109,7 +104,7 @@ final class MessageCenterTests: XCTestCase {
         XCTAssertTrue(texts.first?.contains("你不能用") ?? false)
         // 关掉的脚本等于没有。
         var settings = Harness.settings
-        settings.allow([Harness.owner], "备份.sh", words: ["备份"])
+        settings.allow([Harness.owner], "备份.sh")
         settings[script: "备份.sh"].isEnabled = false
         await harness.core.update(settings)
         await harness.receive("/备份")
@@ -167,8 +162,8 @@ final class MessageCenterTests: XCTestCase {
     }
 
     func testOwnMessagesComingBackDoNotTriggerAnything() async throws {
-        let harness = try harness { $0.allow([Harness.owner], "聊天.sh", words: [], kind: .anything) }
-        try harness.add("聊天.sh")
+        let harness = try harness { $0.allow([Harness.owner], "聊天.sh") }
+        try harness.add("聊天.sh", "#!/bin/bash\n# @anything\n")
         await harness.runner.setResult(ProcessResult(exitCode: 0, output: "你好呀"))
         await harness.receive("你好")
         // 和自己聊天时，刚发的回复会再收到一次。
@@ -188,7 +183,7 @@ final class MessageCenterTests: XCTestCase {
         XCTAssertTrue(texts[0].contains("还有 500 字"))
         XCTAssertEqual(texts[1], String(repeating: "x", count: 500))
         // 发完以后"更多"就是普通消息。
-        XCTAssertTrue(texts.last?.contains("能用的指令") ?? false)
+        XCTAssertTrue(texts.last?.contains("能用的命令") ?? false)
     }
 
     func testHintsForUnknownMessages() async throws {
@@ -200,7 +195,7 @@ final class MessageCenterTests: XCTestCase {
         await harness.receive("晚上吃什么", from: Harness.friend)
         let sent = await harness.sender.sent
         XCTAssertEqual(sent.count, 2)
-        XCTAssertTrue(sent[0].text.hasPrefix("没有这个指令。"))
+        XCTAssertTrue(sent[0].text.hasPrefix("没有这个命令。"))
         XCTAssertTrue(sent[1].text.contains("备份：备份文稿"))
         XCTAssertTrue(sent.allSatisfy { $0.recipient == Harness.owner.handle })
     }
@@ -223,7 +218,7 @@ final class MessageCenterTests: XCTestCase {
         await harness.core.messages.handle(Harness.message("备份", date: Date().addingTimeInterval(-3600)))
         var lines = await chat()
         XCTAssertEqual(lines, [
-            "received /没有的", "sent 没有这个指令", "received 备份", "运行 备份.sh", "sent xxxxxx", "received 更多", "sent xxxxxx",
+            "received /没有的", "sent 没有这个命令", "received 备份", "运行 备份.sh", "sent xxxxxx", "received 更多", "sent xxxxxx",
             "received 备份（太旧了，没有处理）", "sent Mac 刚恢"
         ])
         // 记的是实际发出去的样子，长的分成两条。
@@ -234,21 +229,21 @@ final class MessageCenterTests: XCTestCase {
         let texts = await harness.sender.texts
         XCTAssertEqual(parts, texts.filter { $0.hasPrefix("x") })
 
-        // 脚本被拿走了，收到的和回复的也都在。
-        try FileManager.default.removeItem(at: harness.paths.scriptsDirectory.appendingPathComponent("备份.sh"))
-        await harness.sender.fail(with: .noAccount)
-        await harness.receive("备份")
-        lines = await chat()
-        XCTAssertEqual(Array(lines.suffix(3).prefix(2)), ["received 备份", "运行 备份.sh"])
-        XCTAssertTrue(lines.last?.contains("没有启用 iMessage 账号") ?? false, lines.last ?? "")
-
         // 没有允许的人发来的，只在和他的对话里。
-        await harness.sender.fail(with: nil)
         await harness.receive("备份", from: Harness.friend)
         lines = await chat(Harness.friend.peer)
         XCTAssertEqual(lines, ["received 备份（没有允许这个人用“备份.sh”）", "sent 你不能用“备"])
         let strangers = await harness.core.history.latestMessages()
         XCTAssertEqual(strangers.count, 2)
+
+        // 脚本被拿走了，它的命令也就没有了。收到的和没发出去的回复都在。
+        try FileManager.default.removeItem(at: harness.paths.scriptsDirectory.appendingPathComponent("备份.sh"))
+        await harness.sender.fail(with: .noAccount)
+        await harness.receive("/备份")
+        lines = await chat()
+        XCTAssertEqual(lines.dropLast().last, "received /备份")
+        XCTAssertTrue(lines.last?.hasPrefix("sent 没有这个命令") ?? false, lines.last ?? "")
+        XCTAssertTrue(lines.last?.contains("没有启用 iMessage 账号") ?? false, lines.last ?? "")
     }
 
     func testCardsAreSentAsText() async throws {

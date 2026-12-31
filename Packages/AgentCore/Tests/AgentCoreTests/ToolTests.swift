@@ -7,7 +7,7 @@ final class ToolTests: XCTestCase {
 
     override func setUp() async throws {
         var settings = Harness.settings
-        settings.allow([Harness.owner, Harness.friend], "a.sh", words: ["a"])
+        settings.allow([Harness.owner, Harness.friend], "a.sh")
         settings.general.timeoutSeconds = 20
         harness = try Harness(settings: settings, usesRealProcesses: true)
         let tool = Bundle(for: ToolTests.self).bundleURL.deletingLastPathComponent().appendingPathComponent("bubble")
@@ -50,7 +50,7 @@ final class ToolTests: XCTestCase {
     }
 
     func testSendGoesBackToWhoeverTriggeredIt() async throws {
-        try harness.add("a.sh", "#!/bin/bash\nbubble send \"你好 $BUBBLE_PERSON\"\n", permissions: 0o755)
+        try harness.add("a.sh", "#!/bin/bash\nbubble send \"你好 $BUBBLE_PERSON\"\n", command: "a", permissions: 0o755)
         await harness.receive("a", from: Harness.friend)
         let sent = await harness.sender.sent
         // 脚本自己说过话，就不再补一句"完成"。
@@ -89,13 +89,13 @@ final class ToolTests: XCTestCase {
 
         // 我从 iPhone 上发起的，脚本里发给我的、它再运行的脚本发给我的，都是回复。
         try harness.add("b.sh", "#!/bin/bash\nbubble send 里层\n", permissions: 0o755)
-        try harness.add("a.sh", "#!/bin/bash\nbubble mute --check && echo 不对\nbubble send 外层\nbubble run b.sh\n", permissions: 0o755)
+        try harness.add("a.sh", "#!/bin/bash\nbubble mute --check && echo 不对\nbubble send 外层\nbubble run b.sh\n", command: "a", permissions: 0o755)
         await harness.receive("a")
         let replies = await harness.sender.texts
         XCTAssertEqual(replies, ["y", "外层", "里层"])
 
         // 别人发起的，发给我的仍然算打扰。
-        try harness.add("a.sh", "#!/bin/bash\nbubble send --to 我 有人找你\nbubble send 好的\n", permissions: 0o755)
+        try harness.add("a.sh", "#!/bin/bash\nbubble send --to 我 有人找你\nbubble send 好的\n", command: "a", permissions: 0o755)
         await harness.receive("a", from: Harness.friend)
         let last = await harness.sender.sent.last
         XCTAssertEqual(last?.recipient, Harness.friend.handle)
@@ -170,7 +170,7 @@ final class ToolTests: XCTestCase {
         dir=$(bubble ask "备份哪个文件夹？" 文稿 照片) || exit 7
         days=$(bubble ask --number 几天？)
         if bubble confirm "开始吗？"; then echo "$dir $days"; else echo 不做了; fi
-        """, permissions: 0o755)
+        """, command: "a", permissions: 0o755)
         let running = Task { await self.harness.receive("a", from: Harness.friend) }
         let first = try await harness.nextQuestion()
         XCTAssertEqual(first.handle, Harness.friend.handle)
@@ -238,10 +238,10 @@ final class ToolTests: XCTestCase {
     }
 
     func testCommandsAreListedForTheSender() async throws {
-        try harness.add("a.sh", "#!/bin/bash\n# 看能用什么\nbubble commands\n", permissions: 0o755)
+        try harness.add("a.sh", "#!/bin/bash\n# 看能用什么\nbubble commands\n", command: "a", permissions: 0o755)
         await harness.receive("a", from: Harness.friend)
         let texts = await harness.sender.texts
-        XCTAssertEqual(texts, ["能用的指令：\na：看能用什么"])
+        XCTAssertEqual(texts, ["能用的命令：\na：看能用什么"])
     }
 
     // MARK: 从快捷指令和终端运行

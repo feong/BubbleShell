@@ -14,7 +14,7 @@ Mac 上的脚本管理器。脚本放进来，就能定时运行、画成面板�
 - **放什么脚本都行**：Shell、Python、Ruby、JavaScript、AppleScript。在 app 里新建、编辑、试运行，每次运行的输出都留着。
 - **画成卡片**：脚本打印一段 JSON，面板上就画出数字、进度、图表和表格，自动刷新。
 - **在界面上改设置**：间隔、文件夹、开关、密钥写成设置项，以后不用再改代码。
-- **自动运行**：定时，或者收到 iMessage 时。缺什么会问你，不想被打扰时可以先都不发。
+- **自动运行**：定时，或者收到 iMessage 时。缺什么会问你，是或否的点个 👍 或 👎 就算回答；不想被打扰时可以先都不发。
 - **用 iPhone 遥控**：发一条 iMessage 就能运行脚本，结果发回来。
 - **让 AI 来写**：Claude Code、Cursor 这类工具接上内置的 MCP，就能直接写和试运行这里的脚本。
 
@@ -69,7 +69,7 @@ bubble send "$TEXT"
   <img src="docs/images/usage-settings-light.webp" alt="左边是脚本里的声明，右边是页面上的设置，一一对应">
 </picture></p>
 
-真的填起来是这样，定时、触发方式和历史也都在这一页：
+真的填起来是这样，定时、iMessage 命令和历史也都在这一页：
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/script-dark.webp">
@@ -81,9 +81,9 @@ bubble send "$TEXT"
 1. 在 Mac 的"信息"里登录另一个 Apple 账号，不要和 iPhone 用同一个。
 2. 在 BubbleShell 的 设置 > iMessage 里打开"收 iMessage"，跟着引导给两项权限。
 3. 把你 iPhone 的 iMessage 地址加进白名单。
-4. 用 iPhone 给 Mac 的账号发"帮助"，它会列出能用的指令：状态、进程、提醒、免打扰等。
+4. 用 iPhone 给 Mac 的账号发"帮助"，它会列出能用的命令：状态、进程、提醒、免打扰等。
 
-给自己的脚本打开"收到 iMessage 时运行"，就多了一个指令。来往的消息和运行过的脚本都在"对话"里：
+自己的脚本也行：开头加一行 `# @command 备份`，再在它的页面上打开"收到 iMessage 时运行"，发"备份"就能运行。来往的消息和运行过的脚本都在"对话"里：
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">
@@ -119,7 +119,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 
 ## 文档
 
-- [写脚本](docs/脚本.md)：参数、设置项、触发方式、`bubble` 命令、环境变量
+- [写脚本](docs/脚本.md)：参数、设置项、iMessage 命令、定时、`bubble` 命令、环境变量
 - [画卡片](docs/卡片.md)：JSON 格式和全部组件
 - [让 AI 写脚本](docs/MCP.md)：接上 Claude Code 等工具
 - [和快捷指令一起用](docs/快捷指令.md)
@@ -133,7 +133,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 脚本以你的身份运行，能做你能做的任何事，只放你信得过的脚本。打开收 iMessage 之前，请先读[安全说明](SECURITY.md)。要点：
 
 - 只认白名单里的 iMessage 地址，每个脚本单独选给谁用。陌生人、短信、群聊一律不处理。
-- 脚本、触发方式和权限只能在 Mac 上改。能执行任意命令的那个自带脚本默认停用。
+- 脚本、开关和谁能用都只能在 Mac 上改。能执行任意命令的那个自带脚本默认停用。
 - 收 iMessage、MCP 和局域网接口都默认关闭。脚本的密钥只存在钥匙串里。
 
 ## 许可证

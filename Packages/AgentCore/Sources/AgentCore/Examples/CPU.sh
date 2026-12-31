@@ -1,5 +1,6 @@
 #!/bin/bash
 # CPU 占用的仪表盘和最近的变化
+# @command CPU
 # 每次运行把结果记到一个文件里，最近 30 次连成一条线。
 file="${TMPDIR:-/tmp}/bubbleshell-cpu.txt"
 cores=$(sysctl -n hw.ncpu)

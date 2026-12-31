@@ -136,7 +136,7 @@ public final class GatedMessageSource: MessageSource, @unchecked Sendable {
         try await open().incomingMessages(after: rowID, limit: limit)
     }
 
-    public func outgoingStatus(after rowID: Int64, recipient: String, text: String) async throws -> OutgoingStatus {
-        try await open().outgoingStatus(after: rowID, recipient: recipient, text: text)
+    public func outgoingRecord(after rowID: Int64, recipient: String, text: String) async throws -> OutgoingRecord {
+        try await open().outgoingRecord(after: rowID, recipient: recipient, text: text)
     }
 }

@@ -1,58 +1,33 @@
 import Foundation
 
-/// 决定一条消息该运行哪个脚本，以及怎么变成参数。只看内容，谁能用由外面核对。
+/// 决定一条消息该运行哪个脚本，以及怎么变成参数。只看内容，谁能用由外面核对。命令归谁由 CommandTable 定。
 public struct MessageRouter: Sendable {
     public struct Match: Equatable, Sendable {
         public var script: String
-        /// 对上的指令名，关键词和"其他所有消息"没有。
+        /// 对上的命令，没对上、交给别的脚本处理的没有。
         public var command: String?
-        /// 指令名后面的文字。不是指令时就是整条消息。
+        /// 命令后面的文字。不是命令时就是整条消息。
         public var text: String
     }
 
-    /// 消息以斜杠开头，说明发的人是想发指令。
+    /// 消息以斜杠开头，说明发的人是想发命令。
     public static func looksLikeCommand(_ message: String) -> Bool {
         message.first == "/" || message.first == "／"
     }
 
-    public static func match(_ message: String, in scripts: [String: ScriptSettings]) -> Match? {
-        let candidates = scripts
-            .filter { $0.value.isEnabled }
-            .compactMap { name, settings in settings.message.map { (name: name, trigger: $0) } }
-            .sorted { $0.name < $1.name }
-
-        let isCommand = looksLikeCommand(message)
-        let body = isCommand ? message.dropFirst() : Substring(message)
-        let first = body.prefix { !$0.isWhitespace }
-        let rest = body.dropFirst(first.count).trimmingCharacters(in: .whitespacesAndNewlines)
-        for (name, trigger) in candidates where trigger.kind == .command {
-            if let word = trigger.words.first(where: { normalize($0) == normalize(first) }) {
-                return Match(script: name, command: word, text: rest)
-            }
+    /// 和命令行一样：整条消息就是一条命令，或者命令后面空格加参数。
+    static func match(_ message: String, in table: CommandTable) -> Match? {
+        let first = message.prefix { !$0.isWhitespace }
+        if let command = table.script(for: first) {
+            let rest = message.dropFirst(first.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            return Match(script: command.script, command: command.word, text: rest)
         }
-        // 指令名后面直接跟着时间，中间没空格，例如"免打扰2小时"。
-        for (name, trigger) in candidates where trigger.kind == .command {
-            for word in trigger.words {
-                let plain = normalize(word)
-                guard !plain.isEmpty, normalize(first).hasPrefix(plain) else { continue }
-                let tail = String(normalize(first).dropFirst(plain.count))
-                guard ScheduleParser.duration(tail) != nil || ScheduleParser.time(tail) != nil else { continue }
-                return Match(script: name, command: word, text: rest.isEmpty ? tail : "\(tail) \(rest)")
-            }
-        }
-        // 斜杠开头却没对上的，多半是写错了指令，不拿去当普通消息。
-        guard !isCommand else { return nil }
-
-        // 几个关键词都出现时，以最长的为准，它说得最具体。
-        let text = normalize(Substring(message))
-        let hits = candidates.filter { $0.trigger.kind == .keyword }.flatMap { candidate in
-            candidate.trigger.words.map { (name: candidate.name, word: normalize($0)) }.filter { !$0.word.isEmpty && text.contains($0.word) }
-        }
-        if let best = hits.max(by: { $0.word.count < $1.word.count }) { return Match(script: best.name, text: message) }
-        return candidates.first { $0.trigger.kind == .anything }.map { Match(script: $0.name, text: message) }
+        // 斜杠开头却没对上的，多半是写错了命令，不拿去当普通消息。
+        guard !looksLikeCommand(message) else { return nil }
+        return table.fallback.map { Match(script: $0, text: message) }
     }
 
-    /// 比较时不分大小写和全角半角，指令名写不写斜杠都行。
+    /// 比较时不分大小写和全角半角，命令前面写不写斜杠都行。
     static func normalize(_ word: some StringProtocol) -> String {
         let text = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let half = (text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text).precomposedStringWithCanonicalMapping

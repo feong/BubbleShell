@@ -269,7 +269,7 @@ public actor ToolService {
         await quiet.mute(script, until: until)
         let period = QuietPeriod(until: until)
         guard let script else {
-            return .line("免打扰打开了，\(period.ending)。脚本主动发的消息先不发，你发的指令照常回复。")
+            return .line("免打扰打开了，\(period.ending)。脚本主动发的消息先不发，你发的命令照常回复。")
         }
         return .line("“\(script)”免打扰了，\(period.ending)。它主动发的消息先不发。")
     }

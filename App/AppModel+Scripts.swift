@@ -134,7 +134,7 @@ extension AppModel {
         return true
     }
 
-    /// 第一次打开收 iMessage 时，把自带的指令放进来。已经有的不动。
+    /// 第一次打开收 iMessage 时，把自带的命令放进来。已经有的不动。
     func addMessageCommands() {
         for item in LibraryScript.all(in: .messages) {
             guard add(item) else { return }

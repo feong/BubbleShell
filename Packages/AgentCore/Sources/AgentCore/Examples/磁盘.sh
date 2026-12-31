@@ -1,5 +1,6 @@
 #!/bin/bash
 # 磁盘空间的卡片
+# @command 磁盘
 df -k /System/Volumes/Data | awk 'NR == 2 {
   total = $2 / 976562.5; free = $4 / 976562.5; used = total - free
   color = free < 20 ? "red" : free < 60 ? "orange" : "blue"

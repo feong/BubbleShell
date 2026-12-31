@@ -466,11 +466,13 @@ public actor RunCenter {
         }
         let messenger = self.messenger
         let history = self.history
+        let questions = self.questions
         let answer = await questions.ask(
             kind, script: context.script, run: context.run, handle: phone?.handle, timeout: timeout
         ) { [phone] question in
             guard let phone else { return }
-            _ = await messenger.send(question.messageText, to: phone.handle, because: .expected, in: context.run, as: .question)
+            let receipt = await messenger.send(question.messageText, to: phone.handle, because: .expected, in: context.run, as: .question)
+            if let guid = receipt.guid { await questions.noteSent(question, as: guid) }
         }
         let via = peer == .thisMac ? nil : Peer.thisMac.name
         switch answer {

@@ -50,7 +50,7 @@ struct ChatView: View {
             if let entries, entries.isEmpty {
                 ContentUnavailableView(
                     "还没有消息", systemImage: "bubble.left.and.bubble.right",
-                    description: Text("\(person.name)发来指令，或者脚本给\(person.name)发消息以后，都会列在这里。")
+                    description: Text("\(person.name)发来命令，或者脚本给\(person.name)发消息以后，都会列在这里。")
                 )
                 .frame(maxHeight: .infinity)
             } else {
@@ -165,8 +165,8 @@ private struct MessageView: View {
     var body: some View {
         if message.direction == .unanswered {
             remark(message.direction.title)
-        } else if message.direction == .answer, message.via != nil {
-            remark("在 Mac 上回答：\(message.text)")
+        } else if message.direction == .answer, let via = message.via {
+            remark(via == ChatMessage.tapped ? "点赞回答：\(message.text)" : "在 Mac 上回答：\(message.text)")
         } else {
             VStack(alignment: isMine ? .trailing : .leading, spacing: 3) {
                 HStack(spacing: 6) {

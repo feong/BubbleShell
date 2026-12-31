@@ -12,11 +12,11 @@ final class RunTests: XCTestCase {
 
     private func harness(_ change: (inout AppSettings) -> Void = { _ in }) throws -> Harness {
         var settings = Harness.settings
-        settings.allow([Harness.owner, Harness.friend], "备份.sh", words: ["备份"])
+        settings.allow([Harness.owner, Harness.friend], "备份.sh")
         change(&settings)
         let harness = try Harness(settings: settings)
-        try harness.add("备份.sh", backup)
-        try harness.add("a.sh")
+        try harness.add("备份.sh", backup, command: "备份")
+        try harness.add("a.sh", command: "清理")
         addTeardownBlock { harness.cleanUp() }
         return harness
     }
@@ -92,7 +92,7 @@ final class RunTests: XCTestCase {
             $0[script: "a.sh"].asksFirst = true
             $0[script: "a.sh"].report = .always
             $0[script: "a.sh"].schedules = [schedule]
-            $0.allow([Harness.friend], "a.sh", words: ["清理"])
+            $0.allow([Harness.friend], "a.sh")
         }
         // 自己点运行就是同意，不再问。
         _ = await harness.core.runs.run(.init(script: "a.sh", origin: .manual))
