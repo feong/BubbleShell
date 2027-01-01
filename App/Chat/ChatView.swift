@@ -32,10 +32,23 @@ struct ChatView: View {
 
     private var lines: [Line] {
         var last = Date.distantPast
-        return (entries ?? []).map { entry in
+        return shown.map { entry in
             defer { last = max(last, entry.date) }
             let isNewDay = !Calendar.current.isDate(entry.date, inSameDayAs: last)
             return Line(entry: entry, showsTime: isNewDay && entry.date > last || entry.date.timeIntervalSince(last) > 900)
+        }
+    }
+
+    /// 点赞已经贴在那条提问的角上，就不用再写一行。后来取消了或者换成别的，回答还是那个回答，照旧写出来。
+    private var shown: [ChatEntry] {
+        var questions: [ChatMessage] = []
+        return (entries ?? []).filter { entry in
+            guard case .message(let message) = entry else { return true }
+            if message.direction == .question { questions.append(message) }
+            guard message.via == ChatMessage.tapped, message.problem == nil else { return true }
+            let tap = Reaction(emoji: message.text, isMine: false)
+            let question = questions.last { message.direction == .answer ? $0.run == message.run : $0.reactions.contains(tap) }
+            return question?.reactions.contains(tap) != true
         }
     }
 
@@ -150,7 +163,7 @@ private struct BottomKey: PreferenceKey {
 // MARK: 一条消息
 
 private struct MessageView: View {
-    private static let blue = Color(red: 0.04, green: 0.45, blue: 0.94)
+    static let blue = Color(red: 0.04, green: 0.45, blue: 0.94)
     private static let maximumLines = 24
 
     let message: ChatMessage
@@ -165,8 +178,10 @@ private struct MessageView: View {
     var body: some View {
         if message.direction == .unanswered {
             remark(message.direction.title)
-        } else if message.direction == .answer, let via = message.via {
-            remark(via == ChatMessage.tapped ? "点赞回答：\(message.text)" : "在 Mac 上回答：\(message.text)")
+        } else if message.via == ChatMessage.tapped {
+            remark(message.direction == .answer ? "点赞回答：\(message.text)" : "点赞 \(message.text)" + (message.problem.map { "：\($0)" } ?? ""))
+        } else if message.direction == .answer, message.via != nil {
+            remark("在 Mac 上回答：\(message.text)")
         } else {
             VStack(alignment: isMine ? .trailing : .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -185,6 +200,7 @@ private struct MessageView: View {
             }
             .frame(maxWidth: .infinity, alignment: isMine ? .trailing : .leading)
             .padding(isMine ? .leading : .trailing, 60)
+            .padding(.top, message.reactions.isEmpty ? 0 : ReactionBadges.height)
             .accessibilityElement(children: .combine)
         }
     }
@@ -213,6 +229,9 @@ private struct MessageView: View {
             .padding(.vertical, 7)
             .background(isMuted ? Color.secondary.opacity(0.08) : isMine ? Self.blue : Color.secondary.opacity(0.18), in: shape)
             .overlay { if isMuted { shape.strokeBorder(.secondary, style: StrokeStyle(lineWidth: 1, dash: [4, 3])) } }
+            .overlay(alignment: isMine ? .topLeading : .topTrailing) {
+                if !message.reactions.isEmpty { ReactionBadges(message: message, isOnLeft: isMine) }
+            }
         }
     }
 
@@ -222,6 +241,72 @@ private struct MessageView: View {
         if isMuted || message.direction == .question { parts.append(message.direction.title) }
         if let problem = message.problem { parts.append(isMine ? "没发出去：\(problem)" : problem) }
         return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: 贴在角上的表情
+
+/// 和"信息"里一样：右边的气泡贴在左上角，左边的气泡贴在右上角，压着角，大半在外面。对方点的是灰底，自己点的是蓝底。
+private struct ReactionBadges: View {
+    private static let size: CGFloat = 27
+    /// 圆心离气泡的角多远：往里 2，往上 8。
+    private static let inset = CGSize(width: size / 2 - 2, height: size / 2 + 8)
+    /// 上面要多留出来的地方。
+    static let height: CGFloat = 18
+
+    let message: ChatMessage
+    let isOnLeft: Bool
+
+    @Environment(\.colorScheme) private var scheme
+
+    private struct Badge: Identifiable {
+        var id: Int
+        var reaction: Reaction
+    }
+
+    var body: some View {
+        // 先点的在角上，后面的往气泡里面排。
+        let badges = message.reactions.enumerated().map { Badge(id: $0.offset, reaction: $0.element) }
+        HStack(spacing: -3) {
+            ForEach(isOnLeft ? badges : badges.reversed()) { badge in
+                view(of: badge.reaction, hasTail: badge.id == 0).zIndex(Double(-badge.id))
+            }
+        }
+        .fixedSize()
+        .offset(x: isOnLeft ? -Self.inset.width : Self.inset.width, y: -Self.inset.height)
+    }
+
+    private func view(of reaction: Reaction, hasTail: Bool) -> some View {
+        let shape = BadgeShape(tail: hasTail ? (isOnLeft ? -1 : 1) : 0)
+        let title = "\(reaction.isMine ? "这台 Mac" : message.peer.name)：\(reaction.emoji ?? "贴纸")"
+        return Group {
+            if let emoji = reaction.emoji {
+                Text(emoji).font(.system(size: 14))
+            } else {
+                Image(systemName: "face.smiling").font(.system(size: 14)).foregroundStyle(reaction.isMine ? .white : .secondary)
+            }
+        }
+        .frame(width: Self.size, height: Self.size)
+        .background(reaction.isMine ? MessageView.blue : Color(white: scheme == .dark ? 0.27 : 0.9), in: shape)
+        // 底色和气泡一样时，靠这一圈分开。
+        .background { shape.stroke(Color(nsColor: .textBackgroundColor), lineWidth: 2) }
+        .help(title)
+        .accessibilityElement()
+        .accessibilityLabel(title)
+    }
+}
+
+/// 一个圆，外侧下方带两个越来越小的圆点，指向外面。tail 是朝哪边：-1 朝左，1 朝右，0 没有。
+private struct BadgeShape: Shape {
+    var tail: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(ellipseIn: rect)
+        guard tail != 0 else { return path }
+        for (x, y, size) in [(9, 12, 8), (14.5, 19, 4)] as [(CGFloat, CGFloat, CGFloat)] {
+            path.addEllipse(in: CGRect(x: rect.midX + x * tail - size / 2, y: rect.midY + y - size / 2, width: size, height: size))
+        }
+        return path
     }
 }
 

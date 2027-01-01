@@ -63,7 +63,8 @@ public actor HistoryStore {
             try database.run("""
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, run INTEGER REFERENCES runs (id) ON DELETE CASCADE,
-                date REAL NOT NULL, direction TEXT NOT NULL, contact TEXT, person TEXT NOT NULL, text TEXT NOT NULL, via TEXT, problem TEXT
+                date REAL NOT NULL, direction TEXT NOT NULL, contact TEXT, person TEXT NOT NULL, text TEXT NOT NULL, via TEXT, problem TEXT,
+                guid TEXT, reactions TEXT
             )
             """)
             if isOld {
@@ -73,6 +74,12 @@ public actor HistoryStore {
                 """)
                 try database.run("DROP TABLE old_messages")
             }
+            // 0.7.0 和更早的没有记消息在"信息"里的编号，也没有记表情。
+            let columns = Set(try database.all("SELECT name FROM pragma_table_info('messages')") { $0.text(0) ?? "" })
+            for column in ["guid", "reactions"] where !columns.contains(column) {
+                try database.run("ALTER TABLE messages ADD COLUMN \(column) TEXT")
+            }
+            try database.run("CREATE INDEX IF NOT EXISTS messages_guid ON messages (guid COLLATE NOCASE)")
             try database.run("CREATE INDEX IF NOT EXISTS messages_run ON messages (run)")
             try database.run("CREATE INDEX IF NOT EXISTS messages_contact ON messages (contact, id)")
             try database.run("COMMIT")
@@ -160,14 +167,14 @@ public actor HistoryStore {
     @discardableResult
     public func note(
         _ direction: ChatMessage.Direction, _ text: String, with peer: Peer, in run: Int64? = nil, via: String? = nil, problem: String? = nil,
-        date: Date = Date()
+        guid: String? = nil, date: Date = Date()
     ) -> Int64 {
         change(or: 0) { database in
             try database.run(
-                "INSERT INTO messages (run, date, direction, contact, person, text, via, problem) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO messages (run, date, direction, contact, person, text, via, problem, guid) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 [
                     SQLiteValue(run), .real(date.timeIntervalSince1970), .text(direction.rawValue), SQLiteValue(peer.id), .text(peer.name),
-                    .text(text), SQLiteValue(via), SQLiteValue(problem)
+                    .text(text), SQLiteValue(via), SQLiteValue(problem), SQLiteValue(guid)
                 ]
             )
             return database.lastInsertedRowID
@@ -202,7 +209,7 @@ public actor HistoryStore {
     public func messages(in run: Int64) -> [ChatMessage] { selectMessages("WHERE run = ?1 ORDER BY id", [.integer(run)]) }
 
     private func selectMessages(_ filter: String, _ values: [SQLiteValue]) -> [ChatMessage] {
-        read("SELECT id, run, date, direction, contact, person, text, via, problem FROM messages \(filter)", values) { row in
+        read("SELECT id, run, date, direction, contact, person, text, via, problem, guid, reactions FROM messages \(filter)", values) { row in
             ChatMessage(
                 id: row.integer(0),
                 run: row.optionalInteger(1),
@@ -211,9 +218,73 @@ public actor HistoryStore {
                 peer: Peer(id: row.text(4), name: row.text(5) ?? ""),
                 text: row.text(6) ?? "",
                 via: row.text(7),
-                problem: row.text(8)
+                problem: row.text(8),
+                guid: row.text(9).flatMap { $0.isEmpty ? nil : $0 },
+                reactions: row.text(10).flatMap { try? JSONDecoder().decode([Reaction].self, from: Data($0.utf8)) } ?? []
             )
         }
+    }
+
+    // MARK: 表情
+
+    /// 发出去以后知道了它在"信息"里的编号。
+    public func identify(_ message: Int64, as guid: String) { identify([message: guid]) }
+
+    /// 一起记下好几条的编号。lost 是在"信息"里找不到的，以后不用再找了。
+    public func identify(_ found: [Int64: String], lost: [Int64] = []) {
+        let guids = found.merging(lost.map { ($0, "") }) { first, _ in first }
+        update(guids.map { ("guid", .text($0.value), $0.key) })
+    }
+
+    /// 真的在"信息"里来往过，但还不知道编号的，旧的在前。没发出去的、在 Mac 上回答的、点赞回答的都不算。
+    public func unidentified(limit: Int = 5000) -> [ChatMessage] {
+        selectMessages("""
+        WHERE guid IS NULL AND contact IS NOT NULL AND (
+            direction IN ('received', 'answer') AND via IS NULL OR direction IN ('sent', 'question') AND problem IS NULL
+        ) ORDER BY id DESC LIMIT ?1
+        """, [.integer(Int64(limit))]).reversed()
+    }
+
+    /// 从 date 起，已经知道的编号。
+    public func guids(since date: Date) -> Set<String> {
+        Set(read("SELECT guid FROM messages WHERE guid IS NOT NULL AND date >= ?1", [.real(date.timeIntervalSince1970)]) { $0.text(0) ?? "" })
+    }
+
+    public func message(as guid: String) -> ChatMessage? {
+        guard !guid.isEmpty else { return nil }
+        return selectMessages("WHERE guid = ?1 COLLATE NOCASE ORDER BY id DESC LIMIT 1", [.text(guid)]).first
+    }
+
+    /// 已经有表情的。app 没开着时可能被取消了，打开后要再看一遍。
+    public func reacted() -> [ChatMessage] { selectMessages("WHERE reactions IS NOT NULL", []) }
+
+    public func setReactions(_ reactions: [Int64: [Reaction]]) {
+        update(reactions.map { message, all in
+            let stored = all.isEmpty ? nil : (try? JSONEncoder().encode(all)).map { String(decoding: $0, as: UTF8.self) }
+            return ("reactions", SQLiteValue(stored), message)
+        })
+    }
+
+    /// 放在一个事务里，几千条也只写一次盘、只通知一次界面。
+    private func update(_ changes: [(column: String, value: SQLiteValue, message: Int64)]) {
+        guard !changes.isEmpty else { return }
+        change(or: ()) { database in
+            try database.run("BEGIN IMMEDIATE")
+            do {
+                for change in changes {
+                    try database.run("UPDATE messages SET \(change.column) = ?2 WHERE id = ?1", [.integer(change.message), change.value])
+                }
+                try database.run("COMMIT")
+            } catch {
+                try? database.run("ROLLBACK")
+                throw error
+            }
+        }
+    }
+
+    /// 最早的一条消息是什么时候的。
+    public func firstMessageDate() -> Date? {
+        read("SELECT MIN(date) FROM messages", []) { $0.real(0) }.first.flatMap { $0 }.map(Date.init(timeIntervalSince1970:))
     }
 
     // MARK: 对话

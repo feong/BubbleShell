@@ -73,6 +73,7 @@ public actor Messenger {
         // 先记下再发，不然对方回得快时，次序会反过来。
         let entry = await history.note(direction, text, with: peer(handle), in: run, via: via, date: now)
         let receipt = await pass(text, to: handle, now: now)
+        if let guid = receipt.guid { await history.identify(entry, as: guid) }
         if let problem = receipt.problem { await history.fail(entry, problem) }
         return receipt
     }
@@ -138,5 +139,13 @@ public final class GatedMessageSource: MessageSource, @unchecked Sendable {
 
     public func outgoingRecord(after rowID: Int64, recipient: String, text: String) async throws -> OutgoingRecord {
         try await open().outgoingRecord(after: rowID, recipient: recipient, text: text)
+    }
+
+    public func tapbacks(on guids: [String]) async throws -> [String: [Tapback]] { try await open().tapbacks(on: guids) }
+
+    public func tappedMessages(since date: Date) async throws -> [String] { try await open().tappedMessages(since: date) }
+
+    public func conversation(with handle: String, since date: Date) async throws -> [StoredMessage] {
+        try await open().conversation(with: handle, since: date)
     }
 }

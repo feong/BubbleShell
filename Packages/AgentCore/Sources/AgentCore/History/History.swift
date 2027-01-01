@@ -118,6 +118,10 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public var via: String?
     /// 没发出去或者没有处理的原因。
     public var problem: String?
+    /// 在"信息"里的编号，表情靠它对上。nil 表示还不知道。
+    public var guid: String?
+    /// 现在贴在它上面的表情，先点的在前。
+    public var reactions: [Reaction] = []
 }
 
 /// 对话里的一项：一条消息，或者脚本运行了一次。

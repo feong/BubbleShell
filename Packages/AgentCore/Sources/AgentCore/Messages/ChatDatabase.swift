@@ -54,6 +54,8 @@ public actor ChatDatabase: MessageSource {
             try database.forEach(sql, [.integer(rowID), .integer(Int64(limit))]) { row in
                 let id = row.integer(0)
                 let type = row.integer(11)
+                // 那条上现在有什么表情由 ReactionKeeper 去查，这里只说哪些变了。
+                if Tapback.types.contains(Int(type)), let target = row.text(12) { batch.tapped.append(Self.target(target)) }
                 let thumb = Self.thumb(type: type, emoji: row.text(13))
                 guard row.integer(9) == 0, row.integer(10) == 0, type == 0 || thumb != nil else {
                     batch.cursor = id
@@ -123,6 +125,87 @@ public actor ChatDatabase: MessageSource {
         }
     }
 
+    // MARK: 表情
+
+    public func tapbacks(on guids: [String]) throws -> [String: [Tapback]] {
+        try withDatabase { database in
+            let marks = (1...Self.targetForms("").count).map { "?\($0)" }.joined(separator: ", ")
+            let sql = """
+            SELECT m.associated_message_type, \(opened?.emojiColumn ?? "NULL"), m.is_from_me, h.id
+            FROM message AS m
+            LEFT JOIN handle AS h ON h.ROWID = m.handle_id
+            WHERE m.associated_message_guid IN (\(marks)) AND m.associated_message_type IN (\(Self.tapbackTypes))
+              AND lower(m.service) = 'imessage'
+            ORDER BY m.ROWID
+            """
+            var result: [String: [Tapback]] = [:]
+            for guid in guids {
+                let isDirect = try database.integer("""
+                SELECT EXISTS (
+                    SELECT 1 FROM message AS m
+                    JOIN chat_message_join AS j ON j.message_id = m.ROWID
+                    JOIN chat AS c ON c.ROWID = j.chat_id
+                    WHERE m.guid = ?1 AND c.style = 45
+                )
+                """, [.text(guid)]) == 1
+                guard isDirect else { continue }
+                result[guid] = try database.all(sql, Self.targetForms(guid).map(SQLiteValue.text)) { row in
+                    Tapback(type: Int(row.integer(0)), emoji: row.text(1), isMine: row.integer(2) == 1, sender: row.text(3))
+                }
+            }
+            return result
+        }
+    }
+
+    public func tappedMessages(since date: Date) throws -> [String] {
+        try withDatabase { database in
+            let sql = """
+            SELECT DISTINCT associated_message_guid FROM message
+            WHERE associated_message_type IN (\(Self.tapbackTypes)) AND associated_message_guid IS NOT NULL AND date >= ?1
+            """
+            return Array(Set(try database.all(sql, [.integer(Self.raw(from: date))]) { Self.target($0.text(0) ?? "") }))
+        }
+    }
+
+    public func conversation(with handle: String, since date: Date) throws -> [StoredMessage] {
+        let wanted = HandleNormalizer.normalize(handle)
+        return try withDatabase { database in
+            // 会话的标识一般以对方的地址结尾，例如 any;-;+8613800138000，不是的话看里面的消息是谁发的。
+            let all = try database.all("""
+            SELECT DISTINCT c.ROWID, c.guid, h.id
+            FROM chat AS c
+            JOIN chat_message_join AS j ON j.chat_id = c.ROWID
+            JOIN message AS m ON m.ROWID = j.message_id
+            LEFT JOIN handle AS h ON h.ROWID = m.handle_id
+            WHERE c.style = 45 AND m.date >= ?1
+            """, [.integer(Self.raw(from: date))]) { row in
+                (id: row.integer(0), addresses: [row.text(1)?.split(separator: ";").last.map(String.init), row.text(2)])
+            }
+            let found = all.filter { $0.addresses.compactMap { $0 }.contains { HandleNormalizer.normalize($0) == wanted } }
+            let chats = Set(found.map { String($0.id) })
+            guard wanted != nil, !chats.isEmpty else { return [] }
+            let sql = """
+            SELECT m.guid, m.text, m.attributedBody, m.is_from_me, m.date
+            FROM chat_message_join AS j
+            JOIN message AS m ON m.ROWID = j.message_id
+            WHERE j.chat_id IN (\(chats.joined(separator: ", "))) AND m.date >= ?1 AND m.guid IS NOT NULL
+              AND COALESCE(m.item_type, 0) = 0 AND COALESCE(m.associated_message_type, 0) = 0
+            ORDER BY m.ROWID
+            """
+            return try database.all(sql, [.integer(Self.raw(from: date))]) { row in
+                StoredMessage(
+                    guid: row.text(0) ?? "", text: Self.body(text: row.text(1), attributed: row.blob(2)),
+                    isMine: row.integer(3) == 1, date: Self.date(from: row.integer(4))
+                )
+            }
+        }
+    }
+
+    private static let tapbackTypes = Tapback.types.map(String.init).joined(separator: ", ")
+
+    /// 点在这条上，数据库里可能写成的每一种样子。逐个列出来才用得上索引。数字是消息里的第几段，带附件的才有好几段。
+    private static func targetForms(_ guid: String) -> [String] { [guid, "bp:\(guid)"] + (0..<10).map { "p:\($0)/\(guid)" } }
+
     // MARK: 连接
 
     private func withDatabase<Output>(_ body: (SQLiteDatabase) throws -> Output) throws -> Output {
@@ -185,4 +268,6 @@ public actor ChatDatabase: MessageSource {
         let seconds = raw > 100_000_000_000 ? Double(raw) / 1_000_000_000 : Double(raw)
         return Date(timeIntervalSinceReferenceDate: seconds)
     }
+
+    private static func raw(from date: Date) -> Int64 { Int64(max(0, date.timeIntervalSinceReferenceDate) * 1_000_000_000) }
 }

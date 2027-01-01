@@ -6,12 +6,25 @@ actor FakeMessageSource: MessageSource {
     var messages: [IncomingMessage] = []
     var latest: Int64 = 0
     var statusAfterSend: OutgoingStatus = .sent
+    /// 每条消息上点表情的动作，键是编号。
+    private var tapbacks: [String: [Tapback]] = [:]
+    private var tapped: [String] = []
 
     func latestRowID() async throws -> Int64 { latest }
 
     func incomingMessages(after rowID: Int64, limit: Int) async throws -> MessageBatch {
         let new = messages.filter { $0.rowID > rowID }.prefix(limit)
-        return MessageBatch(messages: Array(new), cursor: new.last?.rowID ?? rowID)
+        defer { tapped = [] }
+        return MessageBatch(messages: Array(new), cursor: new.last?.rowID ?? rowID, tapped: tapped)
+    }
+
+    func tapbacks(on guids: [String]) async throws -> [String: [Tapback]] { tapbacks.filter { guids.contains($0.key) } }
+    func tappedMessages(since date: Date) async throws -> [String] { Array(tapbacks.keys) }
+    func conversation(with handle: String, since date: Date) async throws -> [StoredMessage] { [] }
+
+    func add(_ tapback: Tapback, on guid: String) {
+        tapbacks[guid, default: []].append(tapback)
+        tapped.append(guid)
     }
 
     /// 拿正文当编号，测试里好指明点赞点在哪条上。

@@ -83,7 +83,7 @@ bubble send "$TEXT"
 3. 把你 iPhone 的 iMessage 地址加进白名单。
 4. 用 iPhone 给 Mac 的账号发"帮助"，它会列出能用的命令：状态、进程、提醒、免打扰等。
 
-自己的脚本也行：开头加一行 `# @command 备份`，再在它的页面上打开"收到 iMessage 时"，发"备份"就能运行。子命令和别名也写在这里，见[写脚本](docs/脚本.md#子命令和别名)。来往的消息和运行过的脚本都在"对话"里：
+自己的脚本也行：开头加一行 `# @command 备份`，再在它的页面上打开"收到 iMessage 时"，发"备份"就能运行。子命令和别名也写在这里，见[写脚本](docs/脚本.md#子命令和别名)。来往的消息、点在上面的表情和运行过的脚本都在"对话"里：
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">

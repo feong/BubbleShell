@@ -27,10 +27,15 @@ sed -i '' -e "s|default=~/Documents|default=$FILES/文稿|" -e "s|default=~/Desk
 echo "一些内容" > "$FILES/文稿/笔记.txt"
 sqlite3 "$DB" <<'SQL'
 CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attributedBody BLOB, service TEXT, date INTEGER,
-  handle_id INTEGER, is_from_me INTEGER, item_type INTEGER, associated_message_type INTEGER, associated_message_guid TEXT);
+  handle_id INTEGER, is_from_me INTEGER, item_type INTEGER, associated_message_type INTEGER, associated_message_guid TEXT,
+  associated_message_emoji TEXT);
 CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
 CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, style INTEGER);
 CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+INSERT INTO handle VALUES (1, '+15555550100');
+INSERT INTO chat VALUES (1, 'any;-;+15555550100', 45);
+-- app 从最新一条之后读起，所以编号比它小的不会被当成新消息。
+INSERT INTO message (ROWID, guid, text, service, date, is_from_me) VALUES (100000, 'seed', '', 'iMessage', 0, 1);
 SQL
 
 ME=00000000-0000-0000-0000-000000000001
@@ -227,11 +232,47 @@ expect - "没发出去：“信息”没有响应" "对话里没有标明发送�
 shot 10-chat
 expect - "免打扰，没有发" "对话里没有标明免打扰"
 expect - "点赞回答：👍" "对话里看不出是点赞回答的"
+
+# 表情：把历史里的这几条放进“信息”的数据库，再在上面点。app 要自己认出点的是哪一条。
+tap() { # 点的是哪种 点在内容是什么的那条上 是不是自己点的 自选的表情
+  sqlite3 -cmd ".timeout 5000" "$DB" "INSERT INTO message (guid, text, service, date, handle_id, is_from_me, associated_message_type, associated_message_guid, associated_message_emoji)
+    SELECT 'tap-' || hex(randomblob(8)), '', 'iMessage', (strftime('%s','now') - 978307200) * 1000000000, 1, $3, $1, 'p:0/' || guid, NULLIF('${4:-}', '')
+    FROM message WHERE text LIKE '$2%' ORDER BY ROWID DESC LIMIT 1;"
+}
+sqlite3 -cmd ".timeout 5000" "$DB" <<SQL
+ATTACH '$WORK/history.sqlite' AS h;
+INSERT INTO message (ROWID, guid, text, service, date, handle_id, is_from_me)
+  SELECT id, 'chat-' || id, text, 'iMessage', CAST((date - 978307200) * 1000000000 AS INTEGER), 1, direction IN ('sent', 'question')
+  FROM h.messages WHERE contact = '$ME' AND direction IN ('received', 'sent', 'question') AND problem IS NULL;
+INSERT INTO chat_message_join SELECT 1, ROWID FROM message WHERE guid LIKE 'chat-%';
+SQL
+tap 2001 '“备份文件夹.sh”想问：要备份' 0
+tap 2000 '备份 文稿' 1
+tap 2001 '已备份到' 0
+tap 2006 '已备份到' 1 🎉
+tap 2007 '备份没有运行' 0
+expect - "我的 iPhone：👍" "点在提问上的赞没有贴到气泡上"
+expect - "这台 Mac：❤️" "自己在“信息”里点的没有贴到气泡上"
+expect - "这台 Mac：🎉" "自选的表情没有贴到气泡上"
+expect - "我的 iPhone：贴纸" "贴纸没有标出来"
+[[ "$(dump -)" != *"点赞回答："* ]] || fail "赞已经贴在提问上了，还写着“点赞回答”"
+"$AX" scroll "$PID" - 0.6; sleep 1
+shot 10-chat-reactions
+dark true; shot 10-chat-reactions-dark; dark false
+
 press - "备份文件夹.sh"
 expect - "重试 3 次" "点开运行，没有看到输出"
 "$AX" scroll "$PID" - 0; sleep 1
 shot 10-chat-open
 dark true; shot 10-chat-dark; dark false
+
+# 取消和换一个，都跟着变；回答还是那个回答。
+tap 3001 '“备份文件夹.sh”想问：要备份' 0
+tap 3006 '已备份到' 1 🎉
+tap 2003 '已备份到' 0
+expect - "点赞回答：👍" "取消点赞以后，看不出当时是怎么回答的"
+expect - "我的 iPhone：😂" "换了一个表情，没有跟着换"
+[[ "$(dump -)" != *"：🎉"* ]] || fail "取消了的表情还在"
 pick - "家人"
 expect - "已开机 3 天" "换一个人，对话没有跟着换"
 shot 10-chat-family

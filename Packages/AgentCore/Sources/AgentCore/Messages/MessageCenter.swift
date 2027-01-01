@@ -28,6 +28,7 @@ public actor MessageCenter {
     private let runs: RunCenter
     private let library: ScriptLibrary
     private let history: HistoryStore
+    private let reactions: ReactionKeeper
     private let cursorFile: URL?
     /// 跑多久还没结束就先回一条"还在运行"。
     private let progressDelay: TimeInterval
@@ -50,6 +51,7 @@ public actor MessageCenter {
         self.runs = runs
         self.library = library
         self.history = history
+        reactions = ReactionKeeper(source: source, history: history, settings: settings)
         self.cursorFile = cursorFile
         self.progressDelay = progressDelay
     }
@@ -62,6 +64,7 @@ public actor MessageCenter {
     public func update(_ settings: AppSettings) async {
         let old = self.settings
         self.settings = settings
+        await reactions.update(settings)
         // 不在白名单里了，就不用等他回答了。
         for contact in old.contacts where settings.contact(for: contact.handle) == nil {
             await questions.declineAll(for: contact.handle)
@@ -91,7 +94,9 @@ public actor MessageCenter {
             let batch = try await source.incomingMessages(after: position, limit: 50)
             if batch.cursor != position { moveCursor(to: batch.cursor) }
             report(ReceivingStatus(lastPoll: Date()))
-            return batch.messages.map { message in Task { await self.handle(message) } }
+            let tasks = batch.messages.map { message in Task { await self.handle(message) } }
+            await reactions.refresh(batch.tapped)
+            return tasks
         } catch {
             let problem = error as? ChatDatabaseError ?? .queryFailed(error.localizedDescription)
             report(ReceivingStatus(error: problem, lastPoll: Date()))
@@ -128,7 +133,7 @@ public actor MessageCenter {
         guard settings.messaging.isReceiving, !seen.contains(message.guid) else { return }
         seen.append(message.guid)
         if seen.count > 500 { seen.removeFirst(seen.count - 500) }
-        // 点赞只用来回答提问。点在别处的和这里无关，不处理也不留记录。
+        // 点赞在这里只用来回答提问。点在别处的和运行无关，只由 ReactionKeeper 贴到那条消息上。
         if let target = message.tapped, await !questions.canTap(target) { return }
 
         // 以下几种都不回复，免得让陌生人知道这台 Mac 会应答；也不记内容，那是别人的私信。
@@ -151,7 +156,10 @@ public actor MessageCenter {
         await messenger.remember(chat: message.chatGUID, for: contact.handle)
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let entry = await history.note(.received, text, with: contact.peer, via: message.tapped == nil ? nil : ChatMessage.tapped, date: now)
+        let isTap = message.tapped != nil
+        let entry = await history.note(
+            .received, text, with: contact.peer, via: isTap ? ChatMessage.tapped : nil, guid: isTap ? nil : message.guid, date: now
+        )
         if now.timeIntervalSince(message.date) > TimeInterval(settings.messaging.maximumAgeSeconds) {
             await history.fail(entry, "太旧了，没有处理")
             // 积压很多条时只说一次。

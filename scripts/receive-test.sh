@@ -45,7 +45,7 @@ print(NSArchiver.archivedData(withRootObject: text).map { String(format: "%02x",
 SWIFT
 swiftc -suppress-warnings -o "$WORK/archive" "$WORK/archive.swift"
 
-# 参数：编号 地址 服务 会话类型（45 一对一，43 群聊） 正文，是点赞时再加上哪一种、点在哪条上
+# 参数：编号 地址 服务 会话类型（45 一对一，43 群聊） 正文，是点赞时再加上哪一种、点在哪条上，自选的还有是什么表情
 receive() {
   local body
   body="$("$WORK/archive" "$5")"
@@ -54,9 +54,9 @@ DROP TRIGGER IF EXISTS verify_chat_insert;
 BEGIN;
 INSERT OR IGNORE INTO handle (id, service) VALUES ('$2', '$3');
 INSERT INTO chat (guid, style, chat_identifier, service_name) VALUES ('any;-;test-$1', $4, '$2', '$3');
-INSERT INTO message (guid, text, attributedBody, handle_id, service, date, is_from_me, is_finished, associated_message_type, associated_message_guid)
+INSERT INTO message (guid, text, attributedBody, handle_id, service, date, is_from_me, is_finished, associated_message_type, associated_message_guid, associated_message_emoji)
   VALUES ('test-$1', NULL, X'$body', (SELECT ROWID FROM handle WHERE id = '$2' AND service = '$3'), '$3',
-          (CAST(strftime('%s','now') AS INTEGER) - 978307200) * 1000000000, 0, 1, ${6:-0}, NULLIF('${7:-}', ''));
+          (CAST(strftime('%s','now') AS INTEGER) - 978307200) * 1000000000, 0, 1, ${6:-0}, NULLIF('${7:-}', ''), NULLIF('${8:-}', ''));
 INSERT INTO chat_message_join (chat_id, message_id, message_date)
   SELECT c.ROWID, m.ROWID, m.date FROM chat AS c, message AS m WHERE c.guid = 'any;-;test-$1' AND m.guid = 'test-$1';
 COMMIT;
@@ -104,5 +104,16 @@ wait_run 上传.sh
 history "SELECT direction, text FROM messages WHERE run = (SELECT id FROM runs WHERE script = '上传.sh')"
 [ "$(history "SELECT output FROM runs WHERE script = '上传.sh'")" = 传好了 ] || { echo "失败：没有当成“是”"; exit 1; }
 [ "$(history "SELECT COUNT(*) FROM messages WHERE text LIKE '赞了%'")" = 0 ] || { echo "失败：把点赞当成了普通消息"; exit 1; }
+
+# 表情贴在历史里的那条上，只认白名单里的人，取消了就拿掉。
+reactions() { history "SELECT COALESCE(reactions, '') FROM messages WHERE guid = 'test-7'"; }
+wait_reactions() { for _ in $(seq 1 15); do [[ "$(reactions)" == $1 ]] && return; sleep 1; done; echo "失败：$2：$(reactions)"; exit 1; }
+receive 10 +15555550100 iMessage 45 '用 🎉 回应了“上传”' 2006 'p:0/test-7' 🎉
+wait_reactions '*🎉*' "没有记下点的表情"
+receive 11 +15555550199 iMessage 45 '喜爱“上传”' 2000 'p:0/test-7'
+sleep 4
+[[ "$(reactions)" != *❤* ]] || { echo "失败：记下了陌生人点的表情"; exit 1; }
+receive 12 +15555550100 iMessage 45 '取消了“上传”的 🎉' 3006 'p:0/test-7' 🎉
+wait_reactions '' "取消了的表情还在"
 PASSED=yes
-echo "通过：白名单里的 iMessage 会执行，陌生人、短信和群聊不会，免打扰能打开和恢复，👍 能回答提问"
+echo "通过：白名单里的 iMessage 会执行，陌生人、短信和群聊不会，免打扰能打开和恢复，👍 能回答提问，表情贴在点的那条上"

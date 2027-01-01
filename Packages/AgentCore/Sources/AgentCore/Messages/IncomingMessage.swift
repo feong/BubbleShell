@@ -58,14 +58,23 @@ public protocol MessageSource: Sendable {
     /// 返回 rowID 之后收到的消息，按先后排好，以及读到了哪一行。
     func incomingMessages(after rowID: Int64, limit: Int) async throws -> MessageBatch
     func outgoingRecord(after rowID: Int64, recipient: String, text: String) async throws -> OutgoingRecord
+    /// 在这些消息上点表情的每一次动作，按先后排好。只看一对一的 iMessage；"信息"里已经没有的消息不在结果里。
+    func tapbacks(on guids: [String]) async throws -> [String: [Tapback]]
+    /// 从 date 起，有人在哪些消息上点过或取消过表情。
+    func tappedMessages(since date: Date) async throws -> [String]
+    /// 从 date 起，和一个人一对一来往的文字消息，按先后排好。
+    func conversation(with handle: String, since date: Date) async throws -> [StoredMessage]
 }
 
 public struct MessageBatch: Equatable, Sendable {
     public var messages: [IncomingMessage]
     public var cursor: Int64
+    /// 这期间有人在哪些消息上点了或取消了表情，自己点的也算。
+    public var tapped: [String]
 
-    public init(messages: [IncomingMessage], cursor: Int64) {
+    public init(messages: [IncomingMessage], cursor: Int64, tapped: [String] = []) {
         self.messages = messages
         self.cursor = cursor
+        self.tapped = tapped
     }
 }
