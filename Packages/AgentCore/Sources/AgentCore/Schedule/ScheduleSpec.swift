@@ -43,6 +43,18 @@ public enum ScheduleSpec: Codable, Equatable, Sendable {
         }
     }
 
+    /// 最密的时候隔多久一次。只运行一次的没有。一天里疏密不一样的，看接下来的几次。
+    func shortestGap(from date: Date, calendar: Calendar = .current) -> TimeInterval? {
+        switch self {
+        case .once: return nil
+        case .every(let seconds): return TimeInterval(max(1, seconds))
+        case .cron(let expression):
+            var runs: [Date] = []
+            while runs.count < 6, let next = expression.next(after: runs.last ?? date, calendar: calendar) { runs.append(next) }
+            return zip(runs.dropFirst(), runs).map { $0.timeIntervalSince($1) }.min()
+        }
+    }
+
     public var summary: String {
         switch self {
         case .once(let date): return ScheduleParser.format(date)

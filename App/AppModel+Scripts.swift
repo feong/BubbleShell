@@ -60,6 +60,7 @@ extension AppModel {
             // 文件和密钥已经换了名字，设置要马上写盘，不能等：这时候 app 没了，填过的就对不上了。
             save()
             Task {
+                await core.scheduler.rename(script.fileName, to: renamed)
                 await history.rename(script.fileName, to: renamed)
                 await core.quiet.rename(script.fileName, to: renamed)
             }
@@ -98,7 +99,10 @@ extension AppModel {
         }
         settings.forget(name)
         save()
-        Task { await core.quiet.forget(script.fileName) }
+        Task {
+            await core.scheduler.cancelBooking(of: name)
+            await core.quiet.forget(name)
+        }
         dropResult(of: script.fileName)
         refreshScripts()
         if selectedScript == script.fileName { selectedScript = scripts.first?.fileName }

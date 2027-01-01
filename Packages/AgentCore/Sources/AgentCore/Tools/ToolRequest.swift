@@ -13,8 +13,9 @@ public struct ToolRequest: Codable, Equatable, Sendable {
         case cancelReminder(Int)
         /// 能用的命令，或者其中一条的全部用法。
         case commands(String?)
-        /// 过多少秒再运行，只管下一次定时。
-        case next(seconds: Int)
+        /// 过多少秒再运行一次，带上这些参数。
+        case next(seconds: Int, arguments: [String])
+        case cancelNext
         /// 多久、哪个脚本，一句话写在一起。
         case mute(String)
         case unmute(String)

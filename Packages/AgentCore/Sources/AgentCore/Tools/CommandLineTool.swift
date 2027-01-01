@@ -22,7 +22,8 @@ public struct CommandLineTool: Sendable {
              --list 看现在的，--check 这个脚本发给你的会被拦就正常退出
       bubble unmute [脚本]                  结束免打扰，没发的汇总成一条
       bubble commands [命令]                列出发消息的人能用的命令，或者一条命令的全部用法
-      bubble next 多久                      过多久再运行，例如 next 5m。只推迟这条定时的下一次，不会提前
+      bubble next 多久 [参数…]              过多久再运行这个脚本一次，例如 next 5m、next 1m monitor
+             clear 取消，也可以写 cancel
 
     任何地方：
       bubble run [--stdin] 脚本 [参数…]     运行脚本，输出它的结果
@@ -33,6 +34,8 @@ public struct CommandLineTool: Sendable {
     run 的退出码就是脚本的退出码，\(ExternalResult.couldNotRun) 表示没能开始运行，\(ExternalResult.wasStopped) 表示运行太久或被停掉。
 
     """
+
+    private static let nextUsage = "要先写过多久再运行，例如 bubble next 5m、bubble next 1小时，后面可以跟参数。取消写 bubble next clear。"
 
     private let paths: AppPaths
     private let environment: [String: String]
@@ -142,10 +145,16 @@ public struct CommandLineTool: Sendable {
             return try send(.commands(word.isEmpty ? nil : word))
         case "next":
             try words.finishOptions()
-            guard let seconds = ScheduleParser.duration(words.rest.joined(separator: " ")) else {
-                throw ReasonError("要写过多久再运行，例如 bubble next 5m、bubble next 1小时。")
+            guard let first = words.takeFirst() else { throw ReasonError(Self.nextUsage) }
+            // 只认写在时长那个位置上的，后面的都是脚本自己的参数。
+            if first == "clear" || first == "cancel" {
+                guard words.rest.isEmpty else { throw ReasonError("\(first) 后面不用写别的。要把它当参数，前面先写过多久，例如 bubble next 5m \(first)。") }
+                return try send(.cancelNext)
             }
-            return try send(.next(seconds: seconds))
+            if let seconds = ScheduleParser.duration(first) { return try send(.next(seconds: seconds, arguments: words.rest)) }
+            // “10 分钟”中间空了一格的也认。
+            guard let unit = words.takeFirst(), let seconds = ScheduleParser.duration(first + unit) else { throw ReasonError(Self.nextUsage) }
+            return try send(.next(seconds: seconds, arguments: words.rest))
         case "mute":
             if words.take(flag: "--list") { return try send(.listQuiet) }
             if words.take(flag: "--check") { return try send(.checkQuiet) }

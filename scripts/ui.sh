@@ -44,7 +44,8 @@ for thread in body["threads"]:
 PY
 }
 
-running() { pgrep -n -f "$APP/Contents/MacOS/BubbleShell" || true; }
+# app 开着面板时会马上运行脚本，刚分出来的子进程一瞬间也叫这个名字，所以只要系统直接启动的那个。
+running() { pgrep -P 1 -n -f "$APP/Contents/MacOS/BubbleShell" || true; }
 
 stop_app() {
   [ -z "$PID" ] || kill "$PID" 2>/dev/null || true

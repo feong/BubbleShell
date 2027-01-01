@@ -54,7 +54,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var questions: [Question] = []
     @Published private(set) var reminders: [Reminder] = []
     @Published private(set) var quiet = QuietState()
-    @Published private(set) var nextRuns: [UUID: NextRun] = [:]
+    @Published private(set) var upcoming = Upcoming()
     /// 历史有变化就加一，显示历史的地方据此刷新。
     @Published private(set) var historyRevision = 0
 
@@ -183,7 +183,7 @@ final class AppModel: ObservableObject {
         await core.runs.setObserver { active in Task { @MainActor in AppModel.shared.active = active } }
         await core.panel.setObserver { cards in Task { @MainActor in AppModel.shared.panelCards = cards } }
         await core.panel.setNewcomer { script in Task { @MainActor in AppModel.shared.settings.addToPanel(script) } }
-        await core.scheduler.setObserver { next in Task { @MainActor in AppModel.shared.nextRuns = next } }
+        await core.scheduler.setObserver { upcoming in Task { @MainActor in AppModel.shared.upcoming = upcoming } }
         await core.reminders.setObserver { reminders in Task { @MainActor in AppModel.shared.reminders = reminders } }
         await core.desk.setObserver { script in Task { @MainActor in AppModel.shared.scriptChanged(script) } }
         await core.quiet.setObserver { quiet in Task { @MainActor in AppModel.shared.quiet = quiet } }
@@ -439,6 +439,9 @@ final class AppModel: ObservableObject {
 
     /// 脚本推迟了的，回到原来的时间。
     func cancelPostponement(of schedule: ScriptSchedule) { Task { await core.scheduler.cancelPostponement(of: schedule.id) } }
+
+    /// 脚本自己约好的那次，不运行了。
+    func cancelBooking(of script: String) { Task { await core.scheduler.cancelBooking(of: script) } }
 
     func dropResult(of script: String) { results[script] = nil }
 

@@ -88,9 +88,10 @@ public actor ToolService {
             let person = try recipient(nil, in: context)
             if let word { return .line(await messages.commandList(for: person, about: word)) }
             return .line(await messages.commandList(for: person))
-        case .next(let seconds):
-            // 手动、收到消息和面板运行的，没有下一次可推，脚本不用自己分辨。也不打印什么，免得混进卡片里。
-            if let slot = context.slot { await scheduler.postpone(slot, by: seconds) }
+        case .next(let seconds, let arguments): return try await next(seconds, arguments, in: context)
+        case .cancelNext:
+            guard context.origin != .panel, context.origin != .trial else { return ExternalResult() }
+            await scheduler.forgetArranged(context.script)
             return ExternalResult()
         case .mute(let text): return try await mute(text, in: context)
         case .unmute(let text): return try await unmute(text, in: context)
@@ -216,8 +217,12 @@ public actor ToolService {
         case .unmute(let text):
             rehearsal.note("结束免打扰：\(text.isEmpty ? "全部" : text)")
             return .line("免打扰结束了。")
-        case .next(let seconds):
-            rehearsal.note("定时运行时，下一次推迟到 \(ScheduleParser.describe(seconds: seconds)) 以后。别的方式运行时没有作用")
+        case .next(let seconds, let arguments):
+            try check(seconds, arguments)
+            rehearsal.note("约好\(Self.describe(seconds, arguments))。定时运行时没写参数的，是推迟这条定时的下一次")
+            return ExternalResult()
+        case .cancelNext:
+            rehearsal.note("取消约好的下一次")
             return ExternalResult()
         case .run, .ai, .forgetChat, .commands, .listQuiet, .checkQuiet, .agent: return nil
         }
@@ -268,6 +273,38 @@ public actor ToolService {
         }
         guard date > Date() else { throw ReasonError("这个时间已经过了。") }
         return (date, content)
+    }
+
+    // MARK: 过一会儿再运行
+
+    /// 正常时什么都不打印，免得混进卡片里。没约成的要报错，脚本可能就指着它去关掉什么。
+    private func next(_ seconds: Int, _ arguments: [String], in context: RunCenter.Context) async throws -> ExternalResult {
+        // 面板上的隔一会儿就刷新一次，每次都约就没完没了了。
+        guard context.origin != .panel else { return ExternalResult() }
+        try check(seconds, arguments)
+        guard context.origin != .trial else {
+            return ExternalResult(errorOutput: "试运行，没有真的约：\(Self.describe(seconds, arguments))。\n")
+        }
+        guard settings.general.runsSchedules else { throw ReasonError("设置里的“按时运行脚本”关着，没有约。") }
+        guard settings[script: context.script].isEnabled else { throw ReasonError("“\(context.script)”已经关掉了，没有约。") }
+        guard (try? library.find(context.script)) != nil else { throw ReasonError("“\(context.script)”已经不在了，没有约。") }
+        await scheduler.arrange(
+            context.script, after: seconds, arguments: arguments, from: context.slot, person: context.asker?.name ?? context.booking?.person
+        )
+        return ExternalResult()
+    }
+
+    private func check(_ seconds: Int, _ arguments: [String]) throws {
+        guard seconds >= ScheduleParser.minimumInterval else { throw ReasonError("最少隔 1 分钟再运行，没有约。") }
+        // 参数要存在文件里，还会显示出来。
+        guard arguments.allSatisfy({ vault.mask($0) == $0 }) else {
+            throw ReasonError("参数里有密钥，没有约。到时候密钥照样会交给脚本，不用写在参数里。")
+        }
+    }
+
+    private static func describe(_ seconds: Int, _ arguments: [String]) -> String {
+        let words = arguments.isEmpty ? "不带参数" : "参数 " + arguments.map(ShellText.quote).joined(separator: " ")
+        return "过 \(ScheduleParser.describe(seconds: seconds))再运行一次，\(words)"
     }
 
     // MARK: 免打扰

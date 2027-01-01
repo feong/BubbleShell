@@ -112,7 +112,7 @@ public final class BubbleCore: Sendable {
             file: paths.panelFile, run: { await runs.runForPanel($0) }, changed: { await runs.recordPanelChange(of: $0, $1) }
         )
         link.panel = panel
-        scheduler = Scheduler(file: paths.scheduleFile)
+        scheduler = Scheduler(file: paths.scheduleFile, bookingsFile: paths.bookingsFile)
         reminders = ReminderStore(file: paths.remindersFile)
         messages = MessageCenter(
             settings: settings, source: source, messenger: messenger, questions: questions, runs: runs,
@@ -168,11 +168,11 @@ public final class BubbleCore: Sendable {
 
     // MARK: 到点的事
 
-    /// 运行到点的定时，发到点的提醒，结束到点的免打扰。返回启动的任务，测试时用来等它们结束。
+    /// 运行到点的定时和脚本约好的，发到点的提醒，结束到点的免打扰。返回启动的任务，测试时用来等它们结束。
     @discardableResult
     public func runDue(now: Date = Date()) async -> [Task<Void, Never>] {
         let ended = await quiet.collectEnded(now: now).map { summary in [Task { _ = await self.messenger.tell(summary) }] } ?? []
-        let due = await scheduler.collectDue(now: now).map { due in Task { await self.run(due, now: now) } }
+        let due = await scheduler.collectDue(now: now, load: await runs.load).map { due in Task { await self.run(due, now: now) } }
         let reminders = await reminders.collectDue(now: now).map { reminder in Task { await self.deliver(reminder, now: now) } }
         return ended + due + reminders
     }
@@ -184,7 +184,7 @@ public final class BubbleCore: Sendable {
 
     /// 现在就跑一次，不影响原来的安排。
     public func runNow(_ schedule: ScriptSchedule, of script: String) async {
-        await run(.init(script: script, schedule: schedule, planned: Date(), wasMissed: false), now: Date())
+        await run(.init(script: script, arguments: schedule.arguments, planned: Date()), now: Date())
     }
 
     private func run(_ due: Scheduler.Due, now: Date) async {
@@ -192,14 +192,17 @@ public final class BubbleCore: Sendable {
         if due.wasMissed {
             let reason = "原定 \(ScheduleParser.format(due.planned))，当时 Mac 在睡眠或者 BubbleShell 没开，错过了。"
             let run = await history.begin(
-                due.script, origin: .schedule, arguments: due.schedule.arguments.joined(separator: " "), outcome: .stopped, output: reason
+                due.script, origin: .schedule, arguments: due.arguments.joined(separator: " "), outcome: .stopped, output: reason
             )
             guard await state.shouldTell(due.script, .stopped, now: now) else { return }
             await tellOwner("“\(due.script)”没有运行。\(reason)", settings, about: due.script, in: run)
             return
         }
-        var request = RunCenter.Request(script: due.script, arguments: due.schedule.arguments, origin: .schedule)
+        // 脚本在访达里删掉了，约好的也就算了。
+        if due.booking != nil, (try? library.find(due.script)) == nil { return }
+        var request = RunCenter.Request(script: due.script, arguments: due.arguments, origin: .schedule)
         request.slot = due.slot
+        request.booking = due.booking
         let report = await runs.run(request)
         // 在 iPhone 上取消的，你已经知道了。
         guard !report.isKnownOnPhone else { return }

@@ -38,12 +38,7 @@ struct ScheduleRow: View {
         }
     }
 
-    private var next: NextRun? { schedule.isPaused ? nil : model.nextRuns[schedule.id] }
-
-    /// 今天的只写几点。
-    private func time(_ date: Date) -> String {
-        Calendar.current.isDateInToday(date) ? date.formatted(.dateTime.hour().minute()) : ScheduleParser.format(date)
-    }
+    private var next: NextRun? { schedule.isPaused ? nil : model.upcoming.schedules[schedule.id] }
 
     private var followed: ScriptSetting? {
         model.scripts.first { $0.fileName == script }.flatMap { model.settings.followed(schedule, in: $0) }
@@ -67,9 +62,49 @@ struct ScheduleRow: View {
             parts.append("没有在等")
         }
         if let name = schedule.follows, followed == nil { parts.append("原来跟着的设置项 \(name) 没有了，间隔先不变") }
-        if !schedule.arguments.isEmpty { parts.append("参数 " + schedule.arguments.map { $0.isEmpty ? "（没填）" : $0 }.joined(separator: " ")) }
+        if !schedule.arguments.isEmpty { parts.append(words(of: schedule.arguments)) }
         return parts.joined(separator: "，")
     }
+}
+
+/// 脚本自己约好的那一次，到点运行完就没有了。
+struct BookingRow: View {
+    let script: String
+    let booking: Booking
+
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("\(time(booking.date)) 再运行一次")
+                    SmallTag(text: "临时预约", image: "clock", color: .blue)
+                }
+                Text(note).font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("取消预约") { model.cancelBooking(of: script) }.accessibilityIdentifier("booking.cancel")
+        }
+    }
+
+    private var note: String {
+        var parts = ["脚本自己约的"]
+        if !booking.arguments.isEmpty { parts.append(words(of: booking.arguments)) }
+        // 到点了还在这里，就是在等它跑完。
+        if model.isRunning(script), booking.date < Date() { parts.append("等现在这次跑完") }
+        return parts.joined(separator: "，")
+    }
+}
+
+/// 今天的只写几点。
+func time(_ date: Date) -> String {
+    Calendar.current.isDateInToday(date) ? date.formatted(.dateTime.hour().minute()) : ScheduleParser.format(date)
+}
+
+/// 带了什么参数。
+private func words(of arguments: [String]) -> String {
+    "参数 " + arguments.map { $0.isEmpty ? "（没填）" : $0 }.joined(separator: " ")
 }
 
 /// 新建或修改一条定时。

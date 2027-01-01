@@ -9,7 +9,9 @@ struct ScriptTriggers: View {
     @EnvironmentObject private var model: AppModel
 
     private var name: String { script.fileName }
-    private var hasSchedule: Bool { settings.schedules.contains { !$0.isPaused } }
+    private var booking: Booking? { model.upcoming.bookings[name] }
+    /// 有定时，或者脚本自己约好了一次。
+    private var hasSchedule: Bool { booking != nil || settings.schedules.contains { !$0.isPaused } }
 
     /// 没有任何自动运行的方式。
     private var isManual: Bool { !hasSchedule && settings.message == nil && !model.settings.isShownOnPanel(name) }
@@ -22,6 +24,7 @@ struct ScriptTriggers: View {
                     .accessibilityIdentifier("script.schedule")
             } content: {
                 ForEach(settings.schedules) { ScheduleRow(script: name, schedule: $0) }
+                if let booking { BookingRow(script: name, booking: booking) }
                 scheduleNotes
             }
             MessageTriggerRow(script: script, settings: $settings)

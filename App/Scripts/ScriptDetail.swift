@@ -127,10 +127,6 @@ struct ScriptDetail: View {
         .lineLimit(1)
     }
 
-    private func time(_ date: Date) -> String {
-        Calendar.current.isDateInToday(date) ? date.formatted(.dateTime.hour().minute()) : ScheduleParser.format(date)
-    }
-
     // MARK: 更多选项
 
     private var more: some View {

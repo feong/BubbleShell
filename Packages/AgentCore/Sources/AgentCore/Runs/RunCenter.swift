@@ -39,6 +39,8 @@ public actor RunCenter {
         var wantsSecrets = false
         /// 哪条定时到点了。只有真的按安排运行的才有。
         var slot: Scheduler.Slot?
+        /// 是脚本自己约好的那次。
+        var booking: Booking?
 
         public init(
             script: String, arguments: [String] = [], origin: RunRecord.Origin,
@@ -108,6 +110,7 @@ public actor RunCenter {
         var rehearsal: Rehearsal?
         /// 脚本说过多久再运行时，推迟的是这条定时。
         var slot: Scheduler.Slot?
+        var booking: Booking?
 
         func reason(toSend person: Contact) -> SendReason {
             asker?.id == person.id ? .expected : .unprompted(script: script)
@@ -179,6 +182,17 @@ public actor RunCenter {
         }.sorted { $0.id < $1.id }
     }
 
+    /// 到点的要不要等一等，看这个。
+    var load: RunLoad {
+        let formal = entries.values.map(\.context).filter { $0.origin != .panel }
+        return RunLoad(
+            running: Set(formal.filter { $0.origin != .trial && $0.origin != .agent }.map(\.script)),
+            booked: Set(formal.filter { $0.booking != nil }.map(\.script)), room: maximumRuns - formal.count
+        )
+    }
+
+    private var maximumRuns: Int { max(1, settings.general.maximumRuns) }
+
     public func setObserver(_ observer: (@Sendable ([Active]) -> Void)?) {
         self.observer = observer
         observer?(active)
@@ -209,7 +223,7 @@ public actor RunCenter {
         let person = request.trigger?.contact
         /// 记下这次运行，触发它的消息也归到这里。
         func begin(_ name: String, arguments: String = "", outcome: RunRecord.Outcome, output: String? = nil) async -> Int64 {
-            let run = await history.begin(name, origin: origin, person: request.asker?.name, arguments: arguments, outcome: outcome, output: output)
+            let run = await history.begin(name, origin: origin, person: request.asker?.name ?? request.booking?.person, arguments: arguments, outcome: outcome, output: output)
             if let entry = request.trigger?.entry { await history.assign(entry, to: run) }
             return run
         }
@@ -252,7 +266,7 @@ public actor RunCenter {
         let run = await begin(name, arguments: given, outcome: .waiting)
         let context = Context(
             token: TokenGenerator.make(), run: run, script: name, origin: origin, person: person, clock: RunClock(), asker: request.asker,
-            rehearsal: request.rehearsal, slot: request.slot
+            rehearsal: request.rehearsal, slot: request.slot, booking: request.booking
         )
         entries[context.token] = Entry(context: context, process: ProcessBox(), startedAt: Date(), isWaiting: true)
         notify()
@@ -313,7 +327,7 @@ public actor RunCenter {
         if origin == .schedule, formal.contains(where: { $0.context.script == script && $0.context.origin == .schedule }) {
             return "上一次定时还没跑完，这次跳过了。"
         }
-        if formal.count >= max(1, settings.general.maximumRuns) {
+        if formal.count >= maximumRuns {
             return "已经有 \(formal.count) 个脚本在运行，到了上限。"
         }
         return nil

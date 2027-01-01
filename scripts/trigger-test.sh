@@ -1,5 +1,5 @@
 #!/bin/bash
-# 启动编译好的 app，走一遍 0.6.0 的几处：脚本推迟定时、关掉的收进“没开启”、卡片自己上面板、隐藏和放回来，以及从 0.5.0 更新时改了什么要说一次。
+# 启动编译好的 app，走一遍和触发有关的几处：脚本推迟定时、约自己过一会儿再运行、关掉的收进“没开启”、卡片自己上面板、隐藏和放回来，以及从 0.5.0 更新时改了什么要说一次。
 # 数据都是编的，放在单独的目录里。需要给终端"辅助功能"和"录屏"权限。用法：scripts/trigger-test.sh 输出目录
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,6 +24,7 @@ cat > "$WORK/Scripts/tv.sh" <<'SH'
 #!/bin/bash
 # 统计 Apple TV 每天看了多久，快到上限时提醒
 # @command tv
+# @command tv watch 一直看着，关了告诉我 alias=盯着
 # @command tv pause 先不提醒 alias=暂停,p
 # @command tv resume 恢复提醒 alias=恢复,r
 # @command tv add <分钟> 今天多看一会儿 alias=加
@@ -34,6 +35,16 @@ cat > "$WORK/Scripts/tv.sh" <<'SH'
 echo '{"title": "Apple TV", "icon": "appletv", "value": "客厅", "refresh": 60, "items": [{"type": "progress", "label": "今天", "value": 52, "max": 90, "text": "52 / 90 分钟"}, {"type": "chart", "style": "bar", "values": [40, 75, 90, 30, 52], "labels": ["一", "二", "三", "四", "五"]}]}'
 SH
 printf '#!/bin/bash\n# 报一声平安\necho 好\n' > "$WORK/Scripts/报平安.sh"
+# 没有定时，自己约下一次。
+cat > "$WORK/Scripts/盯着.sh" <<'SH'
+#!/bin/bash
+# 盯着下载，下完了告诉我
+# @command dl
+# @command dl stop 不盯了 alias=停
+echo "$BUBBLE_RUN $*"
+[ "$1" = stop ] && exec bubble next clear
+bubble next 1m monitor "第二个 参数"
+SH
 chmod 700 "$WORK/Scripts/"*
 
 ME=00000000-0000-0000-0000-000000000001
@@ -73,6 +84,13 @@ stamp = lambda minutes: (start + datetime.timedelta(minutes=minutes)).astimezone
 json.dump({sys.argv[2]: {"spec": {"cron": {"_0": "* 15-20 * * 1-5"}}, "next": stamp(5), "original": stamp(0)}}, open(sys.argv[1], "w"))
 PY
 
+# 也当作约好了一次。
+python3 - "$WORK/bookings.json" <<'PY'
+import datetime, json, sys
+later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=50)
+json.dump({"tv.sh": {"date": later.strftime("%Y-%m-%dT%H:%M:%SZ"), "arguments": ["monitor"]}}, open(sys.argv[1], "w"))
+PY
+
 runs() { sqlite3 "$WORK/history.sqlite" "SELECT COUNT(*) FROM runs WHERE script = '$1' AND origin = '$2'"; }
 
 start_app
@@ -94,6 +112,8 @@ press - "仅开启"
 pick 脚本 tv.sh
 expect - "周一到周五 15:00–21:00，每分钟" "定时没有说成平常的话"
 expect - "原来是" "推迟过的没有说原来是什么时候"
+expect - "临时预约" "约好的一次没有列出来"
+expect - "参数 monitor" "没有说约好的那次带什么参数"
 shot trigger-1-tv
 dark true; shot trigger-1-tv-dark; dark false
 "$AX" scroll "$PID" - 1; sleep 1; shot trigger-1-tv-bottom; "$AX" scroll "$PID" - 0; sleep 1
@@ -154,6 +174,44 @@ ui -e 'key code 125' -e 'key code 125' -e 'key code 36'; sleep 1
 for _ in $(seq 1 50); do [ "$(runs 看门.sh schedule)" = 2 ] && break; sleep 1.5; done
 [ "$(runs 看门.sh schedule)" = 2 ] || fail "取消推迟以后没有按原来的来"
 
+# 约自己过一会儿再运行：没有定时也行，到点带着参数运行，再接着约下一次
+pick 脚本 盯着.sh
+expect - "只有点“运行”时才运行" "没有定时，却没有说只能自己点"
+press - script.run
+expect - "临时预约" "约好了没有显示"
+expect - "参数 monitor 第二个 参数" "没有显示参数"
+[[ "$(dump -)" != *"只有点“运行”时才运行"* ]] || fail "约好了还说只有点运行时才运行"
+shot trigger-9-booking
+dark true; shot trigger-9-booking-dark; dark false
+# 重新打开也还记得
+stop_app
+grep -q 盯着 "$WORK/bookings.json" || fail "约好的没有存下来：$(cat "$WORK/bookings.json")"
+start_app
+ui -e 'set position of window 1 to {20, 40}' -e 'set size of window 1 to {980, 660}'
+keys 3; sleep 1
+pick 脚本 盯着.sh
+for _ in $(seq 1 60); do [ "$(runs 盯着.sh schedule)" != 0 ] && break; sleep 1.5; done
+sleep 2
+last="$(sqlite3 "$WORK/history.sqlite" "SELECT origin, arguments, output FROM runs WHERE script = '盯着.sh' ORDER BY id DESC LIMIT 1")"
+[ "$last" = 'schedule|monitor "第二个 参数"|schedule monitor 第二个 参数' ] || fail "到点运行得不对：$last"
+expect - "临时预约" "没有接着约下一次"
+shot trigger-10-chain
+# 一点就取消，以后不再运行
+press - booking.cancel; sleep 1
+[[ "$(dump -)" != *"临时预约"* ]] || fail "取消以后还在"
+before="$(runs 盯着.sh schedule)"
+sleep 65
+[ "$(runs 盯着.sh schedule)" = "$before" ] || fail "取消以后还是运行了"
+# 关掉脚本也就取消了，再打开不会回来
+press - script.run
+expect - "临时预约" "再运行一次没有约上"
+press - script.enabled; sleep 1
+[[ "$(dump -)" != *"临时预约"* ]] || fail "关掉脚本以后还约着"
+press - script.enabled; sleep 1
+[[ "$(dump -)" != *"临时预约"* ]] || fail "再打开时约好的又回来了"
+if grep -q 盯着 "$WORK/bookings.json"; then fail "关掉脚本以后文件里还有：$(cat "$WORK/bookings.json")"; fi
+pick 脚本 看门.sh
+
 # 关掉一个：先留在列表里，换到别的脚本再收起来
 press - script.enabled
 expect - "已关掉" "没有标出已经关掉"
@@ -163,4 +221,4 @@ pick 脚本 tv.sh
 expect - "还有 2 个没开启" "没有说还有几个没开启"
 
 PASSED=yes
-echo "通过：推迟、筛选、卡片自己上面板、隐藏和放回来、更新后的说明都对"
+echo "通过：推迟、临时预约、筛选、卡片自己上面板、隐藏和放回来、更新后的说明都对"

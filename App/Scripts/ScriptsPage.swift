@@ -154,6 +154,7 @@ private struct ScriptRow: View {
         if missing > 0 { return "还有 \(missing) 项设置没填" }
         if let conflict { return conflict }
         var parts = settings.schedules.filter { !$0.isPaused }.prefix(1).map(\.spec.brief)
+        if let booking = model.upcoming.bookings[script.fileName] { parts.append("约了 \(time(booking.date))") }
         if settings.message != nil {
             if let word = script.words.first { parts.append("命令“\(word)”") } else if script.takesAnything { parts.append("其他所有消息") }
         }

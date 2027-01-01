@@ -8,6 +8,8 @@ public struct AppPaths: Sendable {
 
     public var settingsFile: URL { root.appendingPathComponent("settings.json") }
     public var scheduleFile: URL { root.appendingPathComponent("schedule.json") }
+    /// 脚本自己约好的“过一会儿再运行”。
+    public var bookingsFile: URL { root.appendingPathComponent("bookings.json") }
     /// 面板上每张卡片最近一次的内容。
     public var panelFile: URL { root.appendingPathComponent("panel.json") }
     public var remindersFile: URL { root.appendingPathComponent("reminders.json") }

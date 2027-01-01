@@ -229,19 +229,23 @@ final class AgentTests: XCTestCase {
         bubble ask --number 几天？ || echo "没答 $?"
         bubble remind 10m 关火
         bubble mute 2小时
+        bubble next 1m monitor
+        bubble next clear
         bubble run 里面
         bubble ai 你好
         """
         let trial = try await call("try_script", ["name": "全试.sh", "content": script, "answers": [2, "是"] as [Any]])
         XCTAssertTrue(trial.text.contains("选了 照片\n开始\n没答 2\n"), trial.text)
         XCTAssertTrue(trial.text.contains("回答：你好"), trial.text)
-        for note in ["发消息给", "里面发的", "几天？", "设提醒给", "关火", "打开免打扰：2小时"] { XCTAssertTrue(trial.text.contains(note), note) }
+        for note in ["发消息给", "里面发的", "几天？", "设提醒给", "关火", "打开免打扰：2小时", "过 1 分钟再运行一次，参数 monitor", "取消约好的"] { XCTAssertTrue(trial.text.contains(note), note) }
         let sent = await harness.sender.texts
         XCTAssertEqual(sent, [])
         let reminders = await harness.core.reminders.list(for: Harness.owner.handle)
         XCTAssertEqual(reminders, [])
         let quiet = await harness.core.quiet.current
         XCTAssertNil(quiet.all)
+        let bookings = await harness.core.scheduler.upcoming.bookings
+        XCTAssertEqual(bookings, [:])
         let questions = await harness.core.questions.questions
         XCTAssertEqual(questions, [])
     }

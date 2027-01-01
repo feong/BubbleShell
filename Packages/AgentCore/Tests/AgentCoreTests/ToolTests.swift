@@ -246,25 +246,149 @@ final class ToolTests: XCTestCase {
         settings[script: "a.sh"].schedules = [schedule]
         try harness.add("a.sh", "#!/bin/bash\nbubble next 5m && echo \"$BUBBLE_RUN\"\n", permissions: 0o755)
         await harness.core.update(settings)
-        let first = await harness.core.scheduler.nextRuns[schedule.id]
+        let first = await harness.core.scheduler.upcoming.schedules[schedule.id]
         let planned = try XCTUnwrap(first).date
         for task in await harness.core.runDue(now: planned) { await task.value }
         let postponed = NextRun(planned.addingTimeInterval(300), original: planned.addingTimeInterval(60))
-        var next = await harness.core.scheduler.nextRuns[schedule.id]
-        XCTAssertEqual(next, postponed)
+        var upcoming = await harness.core.scheduler.upcoming
+        XCTAssertEqual(upcoming.schedules[schedule.id], postponed)
+        XCTAssertEqual(upcoming.bookings, [:])
         // 什么都不打印，免得混进脚本的输出里。
         let record = await harness.core.history.runs(of: "a.sh").first
         XCTAssertEqual(record?.output, "schedule")
 
-        // 别的方式运行的没有下一次可推，不报错，也不影响定时。
-        let manual = try await run("bubble next 1小时 && echo 好")
+        // 带了参数的另外约，不动定时。clear 两样都收回来。
+        let manual = try await run("bubble next '10 分钟' monitor && echo 好")
         XCTAssertEqual(manual.output, "好\n")
-        await harness.core.runNow(schedule, of: "a.sh")
-        next = await harness.core.scheduler.nextRuns[schedule.id]
-        XCTAssertEqual(next, postponed)
-        let bad = try await run("bubble next || bubble next 明天")
-        XCTAssertEqual(bad.exitCode, 1)
-        XCTAssertTrue(bad.errorOutput.contains("例如 bubble next 5m"), bad.errorOutput)
+        upcoming = await harness.core.scheduler.upcoming
+        XCTAssertEqual(upcoming.schedules[schedule.id], postponed)
+        XCTAssertEqual(upcoming.bookings["a.sh"]?.arguments, ["monitor"])
+        _ = try await run("bubble next clear")
+        upcoming = await harness.core.scheduler.upcoming
+        XCTAssertEqual(upcoming.schedules[schedule.id], .init(planned.addingTimeInterval(60)))
+        XCTAssertEqual(upcoming.bookings, [:])
+    }
+
+    private var booking: Booking? { get async { await harness.core.scheduler.upcoming.bookings["a.sh"] } }
+
+    /// 没有定时的脚本，收到消息后自己一次接一次地看，看到了就停。
+    func testScriptsCanRunThemselvesAgain() async throws {
+        let count = harness.paths.root.appendingPathComponent("几次").path
+        try harness.add("a.sh", """
+        #!/bin/bash
+        # @command watch
+        echo "$BUBBLE_RUN|$BUBBLE_PERSON|$#|$1|$2" >> '\(count)'
+        if [ "$(wc -l < '\(count)')" -lt 3 ]; then bubble next 1m monitor "a  b"; else bubble send 看完了; fi
+        echo 在看
+        """, permissions: 0o755)
+        let start = Date()
+        await harness.receive("watch x", from: Harness.friend)
+        var texts = await harness.sender.texts
+        XCTAssertEqual(texts, ["在看"])
+        var booked = await booking
+        XCTAssertEqual(booked?.arguments, ["monitor", "a  b"])
+        XCTAssertEqual(try XCTUnwrap(booked).date.timeIntervalSince(start), 60, accuracy: 10)
+        for minute in 1...4 {
+            for task in await harness.core.runDue(now: Date().addingTimeInterval(TimeInterval(minute * 70))) { await task.value }
+        }
+        // 打印的不回给对方，要说的发给我自己。
+        texts = await harness.sender.texts
+        XCTAssertEqual(texts, ["在看", "看完了"])
+        let last = await harness.sender.sent.last
+        XCTAssertEqual(last?.recipient, Harness.owner.handle)
+        let lines = try String(contentsOfFile: count, encoding: .utf8)
+        XCTAssertEqual(lines, "message|小明|1|x|\nschedule||2|monitor|a  b\nschedule||2|monitor|a  b\n")
+        booked = await booking
+        XCTAssertNil(booked)
+        // 历史里看得出是谁引起的，AI 也就看不到参数和输出。
+        let records = await harness.core.history.runs(of: "a.sh")
+        XCTAssertEqual(records.map(\.origin), [.schedule, .schedule, .message])
+        XCTAssertEqual(records.map(\.person), ["小明", "小明", "小明"])
+    }
+
+    func testWhatCanBeBooked() async throws {
+        // 只认时长那个位置上的 clear，后面的都原样当参数。
+        _ = try await run("bubble next 2小时 clear --to 5m ''")
+        var booked = await booking
+        XCTAssertEqual(booked?.arguments, ["clear", "--to", "5m", ""])
+        _ = try await run("bubble next 10 分钟 \"$@\"", origin: .external, arguments: ["x y"])
+        booked = await booking
+        XCTAssertEqual(booked?.arguments, ["x y"])
+        // 没约成的不动原来那条。
+        for (command, problem) in [
+            ("bubble next", "例如 bubble next 5m"), ("bubble next 明天", "例如 bubble next 5m"), ("bubble next 30s", "最少隔 1 分钟"),
+            ("bubble next clear all", "不用写别的"), ("bubble next --list", "不认识 --list")
+        ] {
+            let bad = try await run(command)
+            XCTAssertEqual(bad.exitCode, 1, command)
+            XCTAssertTrue(bad.errorOutput.contains(problem), "\(command)：\(bad.errorOutput)")
+        }
+        let trial = try await run("bubble next 5m y; bubble next clear", origin: .trial)
+        XCTAssertEqual(trial.outcome, .success)
+        XCTAssertTrue(trial.errorOutput.contains("没有真的约：过 5 分钟再运行一次，参数 y"), trial.errorOutput)
+        try harness.core.vault.set("sk-真的密钥-123", "TOKEN", of: "a.sh")
+        let secret = try await run("bubble next 5m sk-真的密钥-123")
+        XCTAssertTrue(secret.errorOutput.contains("参数里有密钥"), secret.errorOutput)
+        booked = await booking
+        XCTAssertEqual(booked?.arguments, ["x y"])
+
+        // 里面的脚本约的是它自己。
+        try harness.add("b.sh", "#!/bin/bash\nbubble next 5m 里面\n", permissions: 0o755)
+        _ = try await run("bubble next cancel; bubble run b")
+        let bookings = await harness.core.scheduler.upcoming.bookings
+        XCTAssertEqual(bookings.mapValues(\.arguments), ["b.sh": ["里面"]])
+    }
+
+    func testScriptsThatAreOffCannotBook() async throws {
+        _ = try await run("bubble next 5m")
+        var settings = Harness.settings
+        settings[script: "a.sh"].isEnabled = false
+        await harness.core.update(settings)
+        var booked = await booking
+        XCTAssertNil(booked)
+        // 关掉的自己点了还能运行，只是约不了。
+        let off = try await run("bubble next 5m")
+        XCTAssertEqual(off.exitCode, 1)
+        XCTAssertTrue(off.errorOutput.contains("已经关掉了"), off.errorOutput)
+        settings[script: "a.sh"].isEnabled = true
+        settings.general.runsSchedules = false
+        await harness.core.update(settings)
+        let paused = try await run("bubble next 5m")
+        XCTAssertTrue(paused.errorOutput.contains("按时运行脚本"), paused.errorOutput)
+        settings.general.runsSchedules = true
+        await harness.core.update(settings)
+        // 运行到一半把自己删掉的，也约不了。
+        let gone = try await run("rm \"\(harness.paths.scriptsDirectory.path)/a.sh\"; bubble next 5m")
+        XCTAssertTrue(gone.errorOutput.contains("已经不在了"), gone.errorOutput)
+        // 约好以后在访达里删掉的，到时候什么都不做。
+        _ = try await run("bubble next 5m")
+        try FileManager.default.removeItem(at: harness.paths.scriptsDirectory.appendingPathComponent("a.sh"))
+        let before = await harness.core.history.runs(of: "a.sh").count
+        for task in await harness.core.runDue(now: Date().addingTimeInterval(400)) { await task.value }
+        let after = await harness.core.history.runs(of: "a.sh").count
+        XCTAssertEqual(after, before)
+        let sent = await harness.sender.texts
+        XCTAssertEqual(sent, [])
+        booked = await booking
+        XCTAssertNil(booked)
+    }
+
+    /// 失败了一次次重试：只在第一次告诉我，带了参数的卡片不上面板。
+    func testRetriesBehaveLikeSchedules() async throws {
+        _ = try await run("bubble next 1m 1")
+        try harness.add("a.sh", "#!/bin/bash\nbubble next 1m $(($1 + 1))\necho 坏了$1\nexit 3\n", permissions: 0o755)
+        for minute in 1...3 {
+            for task in await harness.core.runDue(now: Date().addingTimeInterval(TimeInterval(minute * 70))) { await task.value }
+        }
+        let sent = await harness.sender.texts
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertTrue(sent.first?.contains("坏了1") ?? false, "\(sent)")
+        let records = await harness.core.history.runs(of: "a.sh")
+        XCTAssertEqual(records.map(\.arguments), ["3", "2", "1", ""])
+        try harness.add("a.sh", "#!/bin/bash\necho '{\"title\": \"盯着\", \"items\": []}'\n", permissions: 0o755)
+        for task in await harness.core.runDue(now: Date().addingTimeInterval(400)) { await task.value }
+        let cards = await harness.core.panel.cards
+        XCTAssertEqual(cards.count, 0)
     }
 
     func testCommandsAreListedForTheSender() async throws {

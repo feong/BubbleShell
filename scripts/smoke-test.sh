@@ -98,7 +98,7 @@ def call(tool, **arguments):
 
 ask("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "smoke-test", "version": "1"}})
 guide = call("read_guide")
-assert "bubble send" in guide and "SF Symbols" in guide, guide[:200]
+assert all(word in guide for word in ("bubble send", "bubble next clear", "SF Symbols")), guide[:200]
 script = "#!/bin/bash\n# 试试 MCP\necho \"$BUBBLE_RUN $1\"\nbubble send 不会真的发\n"
 tried = call("try_script", name="MCP.sh", content=script, arguments=["甲 乙"])
 assert "trial 甲 乙" in tried and "没有真的做" in tried, tried

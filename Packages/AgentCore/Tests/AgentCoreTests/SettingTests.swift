@@ -126,7 +126,7 @@ final class SettingTests: XCTestCase {
         let start = Date(timeIntervalSince1970: 1_798_776_000)
         settings.followSettings(of: [script])
         await scheduler.update(settings, now: start)
-        var next = await scheduler.nextRuns[schedule.id]?.date
+        var next = await scheduler.upcoming.schedules[schedule.id]?.date
         XCTAssertEqual(next, start.addingTimeInterval(3600))
 
         // 过了 40 分钟改成 90 分钟，从改的时候算起。
@@ -135,7 +135,7 @@ final class SettingTests: XCTestCase {
         settings.followSettings(of: [script])
         XCTAssertEqual(settings[script: script.fileName].schedules.map(\.spec), [.every(seconds: 5400), .every(seconds: 7200)])
         await scheduler.update(settings, now: later)
-        next = await scheduler.nextRuns[schedule.id]?.date
+        next = await scheduler.upcoming.schedules[schedule.id]?.date
         XCTAssertEqual(next, later.addingTimeInterval(5400))
 
         // 太短的按一分钟，设置项没有了就保持原来的。
