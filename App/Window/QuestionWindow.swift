@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 final class QuestionWindow: NSObject, NSWindowDelegate {
     static let shared = QuestionWindow()
+    fileprivate static let width: CGFloat = 380
 
     private var panel: NSPanel?
     private var shown: Set<Int> = []
@@ -36,7 +37,7 @@ final class QuestionWindow: NSObject, NSWindowDelegate {
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 160),
+            contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 160),
             styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: true
         )
         panel.title = "BubbleShell 在等你回答"
@@ -55,7 +56,8 @@ final class QuestionWindow: NSObject, NSWindowDelegate {
     /// 右上角，不挡住正在做的事。
     private func place(_ panel: NSPanel) {
         guard let area = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
-        panel.setFrameTopLeftPoint(NSPoint(x: area.maxX - panel.frame.width - 16, y: area.maxY - 16))
+        // 第一次打开时内容可能还没排好，窗口还是窄的，按最后的宽度算，不然会跑到屏幕外面。
+        panel.setFrameTopLeftPoint(NSPoint(x: area.maxX - max(panel.frame.width, Self.width) - 16, y: area.maxY - 16))
     }
 }
 
@@ -70,7 +72,7 @@ private struct QuestionList: View {
             }
         }
         .padding(16)
-        .frame(width: 380)
+        .frame(width: QuestionWindow.width)
     }
 }
 

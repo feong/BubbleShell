@@ -99,14 +99,18 @@ jobs:
       - name: 走一遍脚本的设置和共用变量
         run: ./scripts/settings-test.sh "$RUNNER_TEMP/screenshots"
 
-      - name: 走一遍脚本声明的 iMessage 命令
-        run: ./scripts/command-test.sh "$RUNNER_TEMP/screenshots"
-
       - name: 走一遍推迟定时、列表筛选和面板
         run: ./scripts/trigger-test.sh "$RUNNER_TEMP/screenshots"
 
       - name: 走一遍从局域网接口运行脚本
         run: ./scripts/api-test.sh "$RUNNER_TEMP/screenshots"
+
+      - name: 关掉窗口后收起程序坞里的图标
+        run: ./scripts/dock-test.sh "$RUNNER_TEMP/screenshots"
+
+      # 放在点界面的那几步后面：它会让系统弹窗问能不能控制“信息”，没有人回答，会一直挡在屏幕中间。
+      - name: 走一遍脚本声明的 iMessage 命令
+        run: ./scripts/command-test.sh "$RUNNER_TEMP/screenshots"
 
       - name: 走一遍授权引导
         run: ./scripts/guide-test.sh "$RUNNER_TEMP/screenshots"

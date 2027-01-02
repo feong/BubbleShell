@@ -54,6 +54,7 @@ struct EventList: View {
 private struct GeneralTab: View {
     @EnvironmentObject private var model: AppModel
     @State private var isConfirmingClear = false
+    @State private var staysInRecents = false
 
     private static let retentions: [(days: Int, title: String)] = [
         (7, "7 天"), (30, "30 天"), (90, "90 天"), (365, "1 年"), (0, "一直保留")
@@ -67,6 +68,16 @@ private struct GeneralTab: View {
                 Toggle("防止 Mac 因空闲而睡眠", isOn: $model.settings.general.preventsSleep)
             } footer: {
                 Text("Mac 睡着时不会运行脚本，错过的也不会补上，历史里会记一笔。").note()
+            }
+
+            if staysInRecents {
+                Section {
+                    LabeledContent("关掉窗口后，程序坞里还有图标") {
+                        Button("打开系统设置…") { DockIcon.openSystemSettings() }.accessibilityIdentifier("dock.settings")
+                    }
+                } footer: {
+                    Text("窗口都关掉以后，本来只留状态栏里的图标。系统设置的“桌面与程序坞”里开着“在程序坞中显示建议 App 和最近使用的 App”时，系统会把它留在程序坞右边，关掉这个开关就不留了。").note()
+                }
             }
 
             Section("运行脚本") {
@@ -91,6 +102,11 @@ private struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { staysInRecents = DockIcon.staysInRecents }
+        // 从系统设置里改完回来。
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            staysInRecents = DockIcon.staysInRecents
+        }
         .confirmationDialog("清空全部历史？", isPresented: $isConfirmingClear) {
             Button("清空", role: .destructive) { Task { await model.history.clear() } }
         } message: {

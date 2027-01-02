@@ -32,10 +32,7 @@ struct MainWindow: View {
         NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(id) ?? false }
     }
 
-    @MainActor static func show() {
-        current?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
+    @MainActor static func show() { DockIcon.open { current?.makeKeyAndOrderFront(nil) } }
 
     @EnvironmentObject private var model: AppModel
 

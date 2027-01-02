@@ -1,5 +1,5 @@
 // 界面检查用的小工具：通过系统的辅助功能接口读窗口里的内容、点按钮。比 AppleScript 快得多。
-// 用法：ax dump|press|click|hover|scroll|pick 进程编号 窗口 [文字]，或者 ax check-icons
+// 用法：ax dump|press|click|hover|scroll|pick 进程编号 窗口 [文字]，ax extra 进程编号 - 菜单里的一项，或者 ax check-icons
 // 窗口写标题的一部分，"-" 是最前面的，"sheet" 是最前面的窗口上弹出的那一层。
 import AppKit
 import ApplicationServices
@@ -65,6 +65,24 @@ func click(_ element: AXUIElement, within width: CGFloat = .infinity, _ types: [
 }
 
 let app = AXUIElementCreateApplication(pid)
+// 点屏幕右上角的图标，再点菜单里的一项。没写是哪一项就让菜单开着。这时可能一个窗口都没有。
+if arguments[1] == "extra" {
+    guard let bar = value(app, kAXExtrasMenuBarAttribute), let item = children(bar as! AXUIElement).first else {
+        print("屏幕右上角没有图标")
+        exit(1)
+    }
+    // 菜单开着的时候 app 不回应这一下，不用等。
+    AXUIElementSetMessagingTimeout(item, 1)
+    AXUIElementPerformAction(item, kAXPressAction as CFString)
+    usleep(700_000)
+    let wanted = arguments.count > 4 ? arguments[4] : ""
+    let isDone = walk(item) { element in
+        text(element, kAXRoleAttribute) == kAXMenuItemRole && (wanted.isEmpty || text(element, kAXTitleAttribute) == wanted)
+            && (wanted.isEmpty || AXUIElementPerformAction(element, kAXPressAction as CFString) == .success)
+    }
+    if !isDone { print("菜单里没有“\(wanted)”") }
+    exit(isDone ? 0 : 1)
+}
 var windows: [AXUIElement] = []
 // app 刚打开或正忙时，系统会说一个窗口都没有，等它一会儿。
 for _ in 1...20 {

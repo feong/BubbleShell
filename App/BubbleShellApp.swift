@@ -28,15 +28,17 @@ struct BubbleShellApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard LocationReminder.allowsStarting() else { return NSApp.terminate(nil) }
+        DockIcon.watch()
         AppModel.shared.start()
     }
 
-    /// 关掉窗口后继续按时运行脚本，从程序坞或菜单栏可以再打开。
+    /// 关掉窗口后继续按时运行脚本，从菜单栏可以再打开。
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    /// 点程序坞图标时，把关掉的主窗口再显示出来。
+    /// 点程序坞图标，或者从“应用程序”里又打开一次时，把关掉的主窗口再显示出来。
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        guard !hasVisibleWindows, MainWindow.current != nil else { return true }
+        // 系统说的“有窗口”把等回答的小窗口也算进去了，要自己看。
+        guard !DockIcon.windows.contains(where: { $0.isVisible }), MainWindow.current != nil else { return true }
         MainWindow.show()
         return false
     }
@@ -133,8 +135,7 @@ private struct MenuBarContent: View {
                     // 设置没填全，要在主窗口上填。
                     if model.scriptSheet != nil {
                         model.showScript(script.fileName)
-                        openWindow(id: MainWindow.id)
-                        NSApp.activate(ignoringOtherApps: true)
+                        DockIcon.open { openWindow(id: MainWindow.id) }
                     }
                 }
             }
@@ -146,14 +147,10 @@ private struct MenuBarContent: View {
         ForEach(Page.allCases) { page in
             Button(page.title) {
                 model.page = page
-                openWindow(id: MainWindow.id)
-                NSApp.activate(ignoringOtherApps: true)
+                DockIcon.open { openWindow(id: MainWindow.id) }
             }
         }
-        Button("设置…") {
-            openSettings()
-            NSApp.activate(ignoringOtherApps: true)
-        }
+        Button("设置…") { DockIcon.open { openSettings() } }
         Divider()
         Button("退出") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
