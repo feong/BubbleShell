@@ -3,6 +3,7 @@ import Security
 
 public enum SecretKey: String, CaseIterable, Sendable {
     case llmAPIKey = "llm-api-key"
+    /// 接口的全部客户端，见 APIClients。
     case apiToken = "api-token"
     case webhookToken = "webhook-token"
     /// 脚本设置项里的全部密钥，见 ScriptVault。
@@ -30,10 +31,25 @@ public struct KeychainError: LocalizedError {
 /// 换了新版 app 后第一次读，系统会问是否允许。读过的留在内存里，每次打开 app 最多问一次。
 public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
     private let service: String
+    /// 同时只碰一次钥匙串。系统弹窗没人回答时会一直占着。
     private let lock = NSLock()
+    /// 读过的单独锁，别的条目在等弹窗时也能马上拿到，不然接口会跟着停住。
+    private let cacheLock = NSLock()
     private var cache: [SecretKey: String] = [:]
 
     public init(service: String) { self.service = service }
+
+    private func cached(_ key: SecretKey) -> String? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return cache[key]
+    }
+
+    private func remember(_ value: String?, for key: SecretKey) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        cache[key] = value
+    }
 
     private func query(for key: SecretKey) -> [String: Any] {
         [
@@ -51,9 +67,11 @@ public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
     }
 
     public func secret(for key: SecretKey) -> String? {
+        if let cached = cached(key) { return cached }
         lock.lock()
         defer { lock.unlock() }
-        if let cached = cache[key] { return cached }
+        // 等的时候别处可能已经读到了。
+        if let cached = cached(key) { return cached }
         var request = query(for: key)
         request[kSecReturnData as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -61,8 +79,9 @@ public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
         guard SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess,
               let data = item as? Data
         else { return nil }
-        cache[key] = String(data: data, encoding: .utf8)
-        return cache[key]
+        let value = String(data: data, encoding: .utf8)
+        remember(value, for: key)
+        return value
     }
 
     public func setSecret(_ value: String?, for key: SecretKey) throws {
@@ -72,14 +91,14 @@ public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
         let base = query(for: key)
         let removal = SecItemDelete(base as CFDictionary)
         guard removal == errSecSuccess || removal == errSecItemNotFound else { throw KeychainError(status: removal) }
-        cache[key] = nil
+        remember(nil, for: key)
         guard let value, !value.isEmpty else { return }
         var attributes = base
         attributes[kSecValueData as String] = Data(value.utf8)
         attributes[kSecAttrLabel as String] = "BubbleShell"
         let add = SecItemAdd(attributes as CFDictionary, nil)
         guard add == errSecSuccess else { throw KeychainError(status: add) }
-        cache[key] = value
+        remember(value, for: key)
     }
 }
 

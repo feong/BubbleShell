@@ -29,7 +29,7 @@ public actor RunCenter {
         public var draft: Data?
         /// 由别的脚本运行时，最初是谁在 iPhone 上发的消息。
         public var asker: Contact?
-        /// 从接口来的，是哪个地址。
+        /// 从接口来的，是哪个客户端，在哪个地址。
         public var caller: String?
         /// 这一次最多运行多少秒，nil 表示按设置。
         public var timeoutSeconds: Int?

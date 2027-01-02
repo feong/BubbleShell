@@ -1,5 +1,6 @@
 #!/bin/bash
-# 启动编译好的 app，走一遍从局域网接口运行脚本：在脚本页打开开关，拷出 curl 例子，照着它真的发请求，再看哪些会被拒绝。
+# 启动编译好的 app，走一遍从局域网接口运行脚本：在脚本页打开开关，拷出 curl 例子，照着它真的发请求，再看哪些会被拒绝；
+# 然后再建一个客户端，看历史里分不分得出是谁，单独换掉、删除一个令牌。
 # 数据都是编的，放在单独的目录里，不会发送消息。需要给终端"辅助功能"和"录屏"权限。用法：scripts/api-test.sh 输出目录
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,6 +13,8 @@ PORT=18797
 export BUBBLESHELL_HOME="$WORK"
 mkdir -p "$OUT" "$WORK/Scripts"
 source scripts/ui.sh
+# 别的检查可能在这台机器上建过令牌，从头来。
+security delete-generic-password -s io.github.feong.BubbleShell.test -a api-token >/dev/null 2>&1 || true
 
 for name in 命令.sh 状态.sh; do cp "$EXAMPLES/$name" "$WORK/Scripts/"; done
 # 被叫醒以后自己接着看。
@@ -61,6 +64,8 @@ press - "去打开"; sleep 1
 expect - "打开接口" "没有翻到设置的接口那一页"
 press - api.enabled; sleep 2
 expect - "/v1/messages" "打开以后没有发消息的例子"
+expect - "默认" "没有建好第一个客户端"
+[[ "$(dump -)" != *"给谁用"* ]] || fail "只有一个客户端，还要选给谁用"
 expect - "、慢.sh" "接口那一页没有列出允许运行的脚本"
 "$AX" scroll "$PID" - 0.5; sleep 1
 shot api-3-settings
@@ -92,7 +97,7 @@ ask() {
   local code
   code="$(curl -o "$WORK/answer" -w '%{http_code}' -X POST "$URL" -H "Authorization: Bearer ${AUTH-$TOKEN}" -H 'Content-Type: application/json' -d "$1")"
   ANSWER="$(cat "$WORK/answer")"
-  [ "$code" = "$2" ] || fail "应该是 $2，却是 $code：$1 → $ANSWER"
+  [ "$code" = "$2" ] || fail "应该是 $2，却是 ${code}：$1 → $ANSWER"
 }
 
 # 事件触发，脚本自己约下一次
@@ -101,7 +106,7 @@ RUN="$(field "$ANSWER" runId)"
 for _ in $(seq 1 20); do [ "$(history "SELECT outcome FROM runs WHERE id = $RUN")" = success ] && break; sleep 0.5; done
 ROW="$(history "SELECT origin, arguments, output FROM runs WHERE id = $RUN")"
 [ "$ROW" = "api|watch|正在播放 watch external 5400" ] || fail "历史不对：$ROW"
-[[ "$(history "SELECT person FROM runs WHERE id = $RUN")" == *.*.*.* ]] || fail "历史里没有对方的地址"
+[[ "$(history "SELECT person FROM runs WHERE id = $RUN")" == "默认 · "*.*.*.* ]] || fail "历史里没有写是哪个客户端、从哪里来"
 grep -q watch_tick "$WORK/bookings.json" || fail "脚本没有约上下一次"
 expect - "临时预约" "页面上没有写约好的一次"
 
@@ -124,13 +129,66 @@ ask '{"script": "关灯.sh"}' 409
 [[ "$ANSWER" == *"缺少参数"* ]] || fail "没有说为什么没能运行：$ANSWER"
 AUTH=wrong ask '{"script": "电视.py"}' 401
 
-# 历史里标明是从接口来的
+# 再建一个客户端：名字不能重复，例子换成给它的
+keys , "command down" 2
+"$AX" scroll "$PID" - 0; sleep 1
+press - client.add
+fill sheet client.name 默认
+press sheet client.save
+expect sheet "已经有叫“默认”的了" "名字重复，没有说"
+fill sheet client.name "Home Assistant"
+press sheet client.save; sleep 1
+expect - "client.menu.Home Assistant" "没有加上"
+expect - "给谁用" "有两个客户端，不能选例子给谁用"
+shot api-6-clients
+dark true; shot api-6-clients-dark; dark false
+keys w; sleep 1
+expect - "“Home Assistant”真的令牌" "脚本页的例子没有换成给新加的"
+shot api-7-example
+printf '' | pbcopy
+press - script.api.copy
+OTHER="$(LC_ALL=en_US.UTF-8 pbpaste | sed -n "s/.*Bearer \([^']*\)'.*/\1/p")"
+[ ${#OTHER} -ge 40 ] && [ "$OTHER" != "$TOKEN" ] || fail "拷出来的不是新加的那个令牌"
+AUTH="$OTHER" ask '{"script": "电视.py", "arguments": ["week"], "async": false}' 200
+ask '{"script": "电视.py", "arguments": ["week"], "async": false}' 200
+
+# 历史里标明是从接口来的，是哪个客户端
 "$AX" scroll "$PID" - 1; sleep 1
-expect - "外部接口 · " "历史里没有写从接口来"
-press - "外部接口 · "; sleep 1
+expect - "外部接口 · Home Assistant · " "历史里没有写是哪个客户端"
+expect - "外部接口 · 默认 · " "历史里分不出两个客户端"
+press - "外部接口 · Home Assistant · "; sleep 1
+"$AX" scroll "$PID" - 1; sleep 1
 shot api-5-history
 dark true; shot api-5-history-dark; dark false
 "$AX" scroll "$PID" - 0; sleep 1
+
+# 换掉一个，旧的马上不能用，别的照样能用
+keys , "command down" 2
+click - "client.menu.默认"
+ui -e 'key code 125' -e 'key code 125' -e 'key code 36'; sleep 1
+expect sheet "旧的马上不能用" "换令牌前没有先问"
+press sheet "换一个"; sleep 1
+ask '{"script": "电视.py", "async": false}' 401
+AUTH="$OTHER" ask '{"script": "电视.py", "async": false}' 200
+# 改名字不影响令牌
+click - "client.menu.Home Assistant"
+ui -e 'key code 125' -e 'key code 36'; sleep 1
+fill sheet client.name "客厅的 HA"
+press sheet client.save; sleep 1
+expect - "client.menu.客厅的 HA" "没有改名"
+AUTH="$OTHER" ask '{"script": "电视.py", "async": false}' 200
+# 删掉一个
+click - "client.menu.默认"
+ui -e 'key code 125' -e 'key code 125' -e 'key code 125' -e 'key code 36'; sleep 1
+expect sheet "还在用的设备会收到 401" "删除前没有先问"
+press sheet "删除"; sleep 1
+[[ "$(dump -)" != *"client.menu.默认"* ]] || fail "没有删掉"
+expect - "客厅的 HA · " "最近的调用里没有写是哪个客户端"
+"$AX" scroll "$PID" - 1; sleep 1
+shot api-8-calls
+dark true; shot api-8-calls-dark; dark false
+keys w; sleep 1
+TOKEN="$OTHER"
 
 # 关上开关，马上不能再运行，也记得住
 press - script.api; sleep 1
@@ -141,11 +199,10 @@ ask '{"script": "电视.py"}' 403
 press - script.enabled; sleep 1
 keys , "command down" 2
 expect - "没有运行 电视.py" "设置里看不到被拒绝的调用"
-shot api-6-calls
 keys w
 stop_app
 start_app
 ask '{"script": "电视.py", "async": false}' 200
 
 PASSED=yes
-echo "通过：脚本页能打开开关，拷出来的例子直接能用，没允许的都被拒绝，历史里写着外部接口"
+echo "通过：脚本页能打开开关，拷出来的例子直接能用，没允许的都被拒绝，历史里写着是哪个客户端，令牌能单独换掉和删除"

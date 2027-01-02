@@ -68,7 +68,7 @@ public struct RunRecord: Identifiable, Equatable, Sendable {
     public var date: Date
     public var script: String
     public var origin: Origin
-    /// 谁发的消息触发的。从接口来的，是对方的地址。
+    /// 谁发的消息触发的。从接口来的，是哪个客户端和它的地址。
     public var person: String?
     public var arguments: String
     /// 完整结果：输出、错误信息、没有运行的原因。

@@ -206,7 +206,7 @@ final class AgentTests: XCTestCase {
         XCTAssertFalse(runs.text.contains("小明"))
         // 从接口来的没有谁的消息，只是记着对方的地址。
         var request = RunCenter.Request(script: "旧的.sh", arguments: ["叫醒"], origin: .api)
-        request.caller = "192.168.1.5"
+        request.caller = "Home Assistant · 192.168.1.5"
         _ = await harness.core.runs.run(request)
         let called = try await call("recent_runs", ["name": "旧的.sh", "limit": 1])
         XCTAssertTrue(called.text.contains("外部接口，成功"), called.text)

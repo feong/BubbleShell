@@ -125,7 +125,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 - [让 AI 写脚本](docs/MCP.md)：接上 Claude Code 等工具
 - [和快捷指令一起用](docs/快捷指令.md)
 - [安装说明](docs/安装.md)：给权限、更新、自己编译
-- [局域网接口](docs/接口.md)：发消息、运行脚本、Home Assistant 的写法
+- [局域网接口](docs/接口.md)：发消息、运行脚本、给每个客户端一个令牌、Home Assistant 的写法
 - [原理和限制](docs/原理和限制.md)
 - [更新记录](CHANGELOG.md)
 

@@ -248,24 +248,31 @@ private struct APITriggerRow: View {
                 .foregroundStyle(.orange).font(.callout)
         }
         if !model.settings.api.isEnabled {
-            HStack(spacing: 4) {
-                Text("现在没有打开接口。").foregroundStyle(.orange)
-                Button("去打开") {
-                    model.settingsTab = .api
-                    openSettings()
-                }
-                .buttonStyle(.link)
-            }
-            .font(.callout)
-        } else if !model.apiToken.isEmpty {
+            settingsLink("现在没有打开接口。", button: "去打开")
+        } else if let client = model.exampleClient {
+            ExampleClientPicker().frame(maxWidth: 300)
             HStack(alignment: .top) {
                 Text(example(token: "••••••")).font(.callout.monospaced()).textSelection(.enabled)
                     .accessibilityIdentifier("script.api.example")
                 Spacer(minLength: 8)
-                CopyButton(text: example(token: model.apiToken)).accessibilityIdentifier("script.api.copy")
+                CopyButton(text: example(token: client.token)).accessibilityIdentifier("script.api.copy")
             }
-            Text("点右边拷贝，里面是真的令牌。arguments 里写交给脚本的参数。").note()
+            Text("点右边拷贝，里面是“\(client.name)”真的令牌。arguments 里写交给脚本的参数。").note()
+        } else if model.apiClients != nil {
+            settingsLink("接口还没有客户端，谁都不能调用。", button: "去添加")
         }
+    }
+
+    private func settingsLink(_ text: String, button: String) -> some View {
+        HStack(spacing: 4) {
+            Text(text).foregroundStyle(.orange)
+            Button(button) {
+                model.settingsTab = .api
+                openSettings()
+            }
+            .buttonStyle(.link)
+        }
+        .font(.callout)
     }
 }
 

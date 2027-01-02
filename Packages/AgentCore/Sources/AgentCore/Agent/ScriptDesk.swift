@@ -221,7 +221,7 @@ public actor ScriptDesk {
 
     /// 有人发消息触发的，或者中间有人回答过问题的，参数和输出里都可能有消息的内容。
     private func isPrivate(_ run: RunRecord) async -> Bool {
-        // 从接口来的，person 只是对方的地址。
+        // 从接口来的，person 只是哪个客户端。
         if run.origin == .message || run.person != nil && run.origin != .api { return true }
         return await history.messages(in: run.id).contains { [.received, .question, .answer, .unanswered].contains($0.direction) }
     }

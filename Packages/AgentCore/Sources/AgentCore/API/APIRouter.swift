@@ -2,6 +2,15 @@ import Foundation
 
 /// 局域网接口的全部规则：谁能调用、能发给谁、能运行什么、返回什么。
 public actor APIRouter {
+    /// 谁在调用：哪个客户端，从哪个地址来。
+    private struct Caller {
+        var name: String
+        var address: String
+
+        /// 记在历史和最近的调用里。
+        var title: String { "\(name) · \(address)" }
+    }
+
     private struct MessageBody: Decodable {
         var to: String?
         var text: String?
@@ -69,6 +78,7 @@ public actor APIRouter {
 
     private var settings: AppSettings
     private let secrets: SecretStoring
+    private let clients: APIClients
     private let messenger: Messenger
     private let history: HistoryStore
     private let library: ScriptLibrary
@@ -79,6 +89,7 @@ public actor APIRouter {
     public init(settings: AppSettings, secrets: SecretStoring, core: BubbleCore, maximumWait: TimeInterval = APIRouter.maximumWait) {
         self.settings = settings
         self.secrets = secrets
+        clients = APIClients(store: secrets)
         self.maximumWait = maximumWait
         messenger = core.messenger
         history = core.history
@@ -102,45 +113,45 @@ public actor APIRouter {
         guard limiter.allow("remote:\(remote)", limit: max(1, settings.api.requestsPerMinute), now: now) else {
             return Self.error(429, "请求太频繁，请过一分钟再试", headers: ["Retry-After": "60"])
         }
-        guard isAuthorized(request, isWebhook: isWebhook) else {
+        guard let name = callerName(of: request, isWebhook: isWebhook) else {
             await history.log(.blocked, "接口令牌不对：\(isWebhook ? "/hook" : request.path)", person: remote)
             return Self.error(401, "令牌不对", headers: ["WWW-Authenticate": "Bearer"])
         }
         guard request.method == "POST" else { return Self.error(405, "这个地址只接受 POST", headers: ["Allow": "POST"]) }
 
-        if isWebhook { return await webhook(request, remote: remote) }
-        return request.path == "/v1/run" ? await run(request, remote: remote) : await message(request, remote: remote)
+        let caller = Caller(name: name, address: remote)
+        if isWebhook { return await webhook(request, from: caller) }
+        return request.path == "/v1/run" ? await run(request, from: caller) : await message(request, from: caller)
     }
 
-    /// /v1/messages 和 /v1/run 用请求头里的令牌；webhook 的令牌写在地址里，给不能自定义请求头的应用用。
-    private func isAuthorized(_ request: HTTPRequest, isWebhook: Bool) -> Bool {
+    /// /v1/messages 和 /v1/run 用请求头里的令牌，每个客户端一个；webhook 的令牌写在地址里，给不能自定义请求头的应用用，只有一个。
+    /// 令牌不对时是 nil。
+    private func callerName(of request: HTTPRequest, isWebhook: Bool) -> String? {
         let header = request.headers["authorization"] ?? ""
         let bearer = header.lowercased().hasPrefix("bearer ")
             ? String(header.dropFirst(7)).trimmingCharacters(in: .whitespaces) : ""
-        if !isWebhook {
-            return TokenGenerator.matches(bearer, secrets.secret(for: .apiToken) ?? "")
-        }
+        if !isWebhook { return clients.client(with: bearer)?.name }
         let fromPath = request.path.hasPrefix("/hook/") ? String(request.path.dropFirst("/hook/".count)) : bearer
-        return TokenGenerator.matches(fromPath, secrets.secret(for: .webhookToken) ?? "")
+        return TokenGenerator.matches(fromPath, secrets.secret(for: .webhookToken) ?? "") ? "Webhook" : nil
     }
 
-    private func message(_ request: HTTPRequest, remote: String) async -> HTTPResponse {
+    private func message(_ request: HTTPRequest, from caller: Caller) async -> HTTPResponse {
         guard let body = try? JSONDecoder().decode(MessageBody.self, from: request.body) else {
             return Self.error(400, "内容要是 JSON，例如 {\"to\": \"+8613800138000\", \"text\": \"你好\"}")
         }
         let to = body.to?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return await deliver(body.text ?? "", to: to.isEmpty ? settings.api.defaultRecipient : to, remote: remote)
+        return await deliver(body.text ?? "", to: to.isEmpty ? settings.api.defaultRecipient : to, from: caller)
     }
 
     /// webhook 只能发给默认收件人，请求里写了别的收件人也不理会。
-    private func webhook(_ request: HTTPRequest, remote: String) async -> HTTPResponse {
+    private func webhook(_ request: HTTPRequest, from caller: Caller) async -> HTTPResponse {
         guard let text = WebhookBody.text(from: request) else {
             return Self.error(400, "没找到要发的文字。可以发纯文本，或带 text、message、content、title、body 字段的 JSON 或表单")
         }
-        return await deliver(text, to: settings.api.defaultRecipient, remote: remote)
+        return await deliver(text, to: settings.api.defaultRecipient, from: caller)
     }
 
-    private func deliver(_ rawText: String, to rawRecipient: String, remote: String) async -> HTTPResponse {
+    private func deliver(_ rawText: String, to rawRecipient: String, from caller: Caller) async -> HTTPResponse {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return Self.error(400, "text 不能为空") }
         guard text.count <= Self.maxTextCharacters else {
@@ -151,11 +162,11 @@ public actor APIRouter {
             return Self.error(400, "收件人格式不对，手机号要带国家码，例如 +8613800138000")
         }
         guard settings.api.allowsAnyRecipient || settings.contact(for: recipient) != nil else {
-            await history.log(.blocked, "接口想发给不在白名单里的 \(recipient)：\(text)", person: remote)
+            await history.log(.blocked, "接口想发给不在白名单里的 \(recipient)：\(text)", person: caller.title)
             return Self.error(403, "收件人不在白名单里")
         }
 
-        let receipt = await messenger.send(text, to: recipient, because: .unprompted(script: nil), via: "局域网接口")
+        let receipt = await messenger.send(text, to: recipient, because: .unprompted(script: nil), via: "局域网接口 · \(caller.name)")
         let name = settings.contact(for: recipient)?.name ?? recipient
         let note: String
         switch receipt.status {
@@ -163,7 +174,7 @@ public actor APIRouter {
         case .failed: note = "没发出去，\(receipt.detail ?? "")。"
         case .delivered, .sent, .unconfirmed: note = ""
         }
-        await history.log(.api, "\(note)发给 \(name)：\(text)", person: remote)
+        await history.log(.api, "\(note)发给 \(name)：\(text)", person: caller.title)
         let result = SendResult(
             ok: receipt.status != .failed, status: receipt.status.rawValue, to: recipient, detail: receipt.detail
         )
@@ -177,7 +188,7 @@ public actor APIRouter {
     // MARK: 运行脚本
 
     /// 只运行列表里的、你在它的页面上打开了开关的脚本。输出只还给对方，不发 iMessage。
-    private func run(_ request: HTTPRequest, remote: String) async -> HTTPResponse {
+    private func run(_ request: HTTPRequest, from caller: Caller) async -> HTTPResponse {
         guard let body = try? JSONDecoder().decode(RunBody.self, from: request.body) else {
             return Self.error(400, "内容要是 JSON，例如 {\"script\": \"电视.py\", \"arguments\": [\"watch\"], \"async\": true}")
         }
@@ -197,15 +208,15 @@ public actor APIRouter {
         let options = settings[script: script]
         let reason: String? = options.allowsAPI ? (options.isEnabled ? nil : "已经关掉了") : "没有打开“允许外部接口触发”"
         if let reason {
-            await history.log(.api, "没有运行 \(call)，它\(reason)", person: remote)
+            await history.log(.api, "没有运行 \(call)，它\(reason)", person: caller.title)
             return Self.error(403, "“\(script)”\(reason)，请在 BubbleShell 里这个脚本的页面上打开")
         }
 
         var wantedRun = RunCenter.Request(script: script, arguments: arguments, origin: .api)
-        wantedRun.caller = remote
+        wantedRun.caller = caller.title
         switch await runs.start(wantedRun, waiting: body.isAsync ?? true ? 0 : maximumWait) {
         case .going(let run, let isWaiting):
-            await history.log(.api, "运行 \(call)", person: remote)
+            await history.log(.api, "运行 \(call)", person: caller.title)
             let status: RunRecord.Outcome = isWaiting ? .waiting : .running
             return .json(202, RunResult(ok: true, runId: run, script: script, status: status.rawValue))
         case .finished(let report):
@@ -213,11 +224,11 @@ public actor APIRouter {
                 ok: report.outcome == .success, runId: report.run, script: script, status: report.outcome.rawValue, exitCode: report.exitCode
             )
             guard report.exitCode != nil else {
-                await history.log(.api, "没能运行 \(call)：\(report.text)", person: remote)
+                await history.log(.api, "没能运行 \(call)：\(report.text)", person: caller.title)
                 result.error = report.text
                 return .json(409, result)
             }
-            await history.log(.api, "运行 \(call)", person: remote)
+            await history.log(.api, "运行 \(call)", person: caller.title)
             result.output = report.output
             if !report.errorOutput.isEmpty { result.errorOutput = report.errorOutput }
             return .json(200, result)

@@ -119,17 +119,20 @@ case "press":
     let wanted = arguments[4]
     let roles = ["AXButton", "AXRadioButton", "AXLink", "AXCheckBox", "AXMenuButton", "AXDisclosureTriangle"]
     var isPressed = false
+    var results: [Int32] = []
     // 先找完全一样的，再找包含的。
     for isExact in [true, false] where !isPressed {
         isPressed = walk(window) { element in
             guard roles.contains(text(element, kAXRoleAttribute)),
                   labels(element).contains(where: { isExact ? $0 == wanted : $0.contains(wanted) })
             else { return false }
-            // 点了以后 app 退出或弹出窗口时，系统会说没等到回应，那也是点到了。
-            return [.success, .cannotComplete].contains(AXUIElementPerformAction(element, kAXPressAction as CFString))
+            // 点了以后 app 退出或弹出窗口时，系统会说没等到回应；提醒点了就收起来，按钮跟着没了。那也是点到了。
+            let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
+            results.append(result.rawValue)
+            return [.success, .cannotComplete, .invalidUIElement, .attributeUnsupported].contains(result)
         }
     }
-    if !isPressed { print("没有“\(wanted)”这个按钮"); exit(1) }
+    if !isPressed { print("没有“\(wanted)”这个按钮\(results.isEmpty ? "" : "，或者点不动：\(results)")"); exit(1) }
 case "click":
     // 点输入框或下拉菜单，后面接着用键盘。
     let wanted = arguments[4]

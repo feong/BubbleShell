@@ -61,7 +61,10 @@ final class AppModel: ObservableObject {
     @Published var receiving = ReceivingStatus()
     @Published var messagesAccess = MessagesAccess.unknown
     @Published private(set) var serverState = HTTPServer.State.stopped
-    @Published private(set) var apiToken = ""
+    /// 用接口的客户端，每个有自己的令牌。用到接口时才读，还没读出来是 nil。
+    @Published private(set) var apiClients: [APIClient]?
+    /// 调用的例子是给哪个客户端的，没选过就是第一个。
+    @Published var exampleClientID: String?
     @Published private(set) var webhookToken = ""
     @Published private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
 
@@ -74,6 +77,7 @@ final class AppModel: ObservableObject {
     let sender: AppleScriptMessageSender
     var history: HistoryStore { core.history }
     private let secrets: SecretStoring
+    private let clients: APIClients
     private let router: APIRouter
     private let server: HTTPServer
     private var activityToken: NSObjectProtocol?
@@ -137,6 +141,7 @@ final class AppModel: ObservableObject {
         self.paths = paths
         self.settings = settings
         self.secrets = secrets
+        clients = APIClients(store: secrets)
         self.sender = sender
         self.core = core
         self.router = router
@@ -286,15 +291,46 @@ final class AppModel: ObservableObject {
     func loadTokens() {
         guard !tokensRequested else { return }
         tokensRequested = true
-        let secrets = self.secrets
+        let (secrets, clients) = (self.secrets, self.clients)
         Task {
             // 系统弹窗期间会一直等着，不能在主线程上读。
             let (api, webhook) = await Task.detached {
-                (secrets.secret(for: .apiToken), secrets.secret(for: .webhookToken))
+                (Result { try clients.prepare() }, secrets.secret(for: .webhookToken))
             }.value
-            apiToken = usableToken(api, .apiToken)
+            do { apiClients = try api.get() } catch { alertMessage = error.localizedDescription }
             webhookToken = usableToken(webhook, .webhookToken)
         }
+    }
+
+    /// 调用的例子里用谁的令牌。
+    var exampleClient: APIClient? { apiClients?.first { $0.id == exampleClientID } ?? apiClients?.first }
+
+    /// 新加一个客户端，或者给原来的改名字。返回没存成的原因。
+    func saveClient(_ client: APIClient?, named name: String) async -> String? {
+        do {
+            guard let client else {
+                try await changeClients { try $0.add(name) }
+                // 例子马上换成给它的。
+                exampleClientID = apiClients?.last?.id
+                return nil
+            }
+            try await changeClients { try $0.rename(client.id, to: name) }
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    func renewClient(_ client: APIClient) async {
+        do { try await changeClients { try $0.renew(client.id) } } catch { alertMessage = error.localizedDescription }
+    }
+
+    func removeClient(_ client: APIClient) async {
+        do { try await changeClients { try $0.remove(client.id) } } catch { alertMessage = error.localizedDescription }
+    }
+
+    /// 以前没读出来的话会再读一次，系统可能弹窗，所以也不在主线程上做。
+    private func changeClients(_ change: @escaping @Sendable (APIClients) throws -> [APIClient]) async throws {
+        let clients = self.clients
+        apiClients = try await Task.detached { try change(clients) }.value
     }
 
     private func usableToken(_ existing: String?, _ key: SecretKey) -> String {
@@ -324,7 +360,6 @@ final class AppModel: ObservableObject {
         return "http://\(settings.api.allowsLAN ? lan?.address ?? "127.0.0.1" : "127.0.0.1"):\(settings.api.port)"
     }
 
-    func regenerateAPIToken() { apiToken = makeToken(.apiToken) }
     func regenerateWebhookToken() { webhookToken = makeToken(.webhookToken) }
 
     var hasLLMKey: Bool { secrets.hasSecret(for: .llmAPIKey) }

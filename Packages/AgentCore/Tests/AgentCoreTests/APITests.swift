@@ -58,7 +58,7 @@ final class APITests: XCTestCase {
         let chat = await history.latestMessages().first { $0.peer == Harness.owner.peer }
         XCTAssertEqual(chat?.direction, .muted)
         XCTAssertEqual(chat?.text, "洗好了")
-        XCTAssertEqual(chat?.via, "局域网接口")
+        XCTAssertEqual(chat?.via, "局域网接口 · Webhook")
         let held = await quiet.current.all?.held
         XCTAssertEqual(held, [.init(script: nil, count: 1, failures: 0)])
     }
@@ -138,6 +138,108 @@ final class APITests: XCTestCase {
         XCTAssertEqual(sent.map(\.recipient), [Harness.owner.handle])
     }
 
+    // MARK: 客户端
+
+    /// 每个客户端用自己的令牌，历史、对话和最近的调用里都写着是谁。换掉或删除一个，别的照样能用。
+    func testClientsAreToldApart() async throws {
+        try harness.add("a.sh")
+        let router = await makeRouter { $0[script: "a.sh"].allowsAPI = true }
+        let clients = APIClients(store: secrets)
+        var all = try clients.add("Home Assistant")
+        all = try clients.add("群晖")
+        XCTAssertEqual(all.map(\.name), ["原来的令牌", "Home Assistant", "群晖"])
+        XCTAssertEqual(Set(all.map(\.token)).count, 3)
+
+        func status(_ token: String, _ path: String = "/v1/run", _ body: String = #"{"script": "a.sh", "async": false}"#) async -> Int {
+            await router.respond(to: post(path, body, token: token), remote: "192.168.1.5").status
+        }
+        for client in all {
+            let code = await status(client.token)
+            XCTAssertEqual(code, 200, client.name)
+        }
+        let history = harness.core.history
+        let runs = await history.runs(of: "a.sh")
+        XCTAssertEqual(runs.map(\.person), ["群晖 · 192.168.1.5", "Home Assistant · 192.168.1.5", "原来的令牌 · 192.168.1.5"])
+        let sent = await status(all[1].token, "/v1/messages", #"{"text": "下雨了"}"#)
+        XCTAssertEqual(sent, 200)
+        let message = await history.latestMessages().first { $0.peer == Harness.owner.peer }
+        XCTAssertEqual(message?.via, "局域网接口 · Home Assistant")
+        let events = await history.events([.api])
+        XCTAssertEqual(events.first?.person, "Home Assistant · 192.168.1.5")
+
+        // 换掉一个，再删掉一个。
+        let old = all[1].token
+        all = try clients.renew(all[1].id)
+        var code = await status(old)
+        XCTAssertEqual(code, 401)
+        code = await status(all[1].token)
+        XCTAssertEqual(code, 200)
+        let removed = all[0].token
+        all = try clients.remove(all[0].id)
+        code = await status(removed)
+        XCTAssertEqual(code, 401)
+        code = await status(all[1].token)
+        XCTAssertEqual(code, 200)
+        // 接口的令牌不能当 webhook 的用。
+        code = await router.respond(to: post("/hook/\(all[0].token)", #"{"text": "x"}"#), remote: "10.0.0.3").status
+        XCTAssertEqual(code, 401)
+    }
+
+    /// 更新以前只有一个令牌，存的就是它本身。不改就一直原样放着。
+    func testOriginalTokenKeepsWorking() throws {
+        let store = InMemorySecretStore([.apiToken: "以前的"])
+        let clients = APIClients(store: store)
+        XCTAssertEqual(try clients.prepare().map(\.name), ["原来的令牌"])
+        XCTAssertEqual(clients.client(with: "以前的")?.name, "原来的令牌")
+        XCTAssertEqual(store.secret(for: .apiToken), "以前的")
+        let all = try clients.rename(try clients.prepare()[0].id, to: " 家里的 \n 自动化 ")
+        XCTAssertEqual(all.map(\.name), ["家里的 自动化"])
+        XCTAssertEqual(all.map(\.token), ["以前的"])
+        XCTAssertEqual(APIClients(store: store).client(with: "以前的"), all[0])
+        XCTAssertNil(clients.client(with: ""))
+    }
+
+    func testFirstClientIsReadyMade() throws {
+        let store = InMemorySecretStore()
+        let clients = APIClients(store: store)
+        let first = try clients.prepare()
+        XCTAssertEqual(first.map(\.name), ["默认"])
+        XCTAssertGreaterThan(first[0].token.count, 40)
+        XCTAssertEqual(try clients.prepare(), first)
+        // 删光了就是谁都不能用，不会自己再冒出来一个。
+        XCTAssertEqual(try clients.remove(first[0].id), [])
+        XCTAssertEqual(try clients.prepare(), [])
+        XCTAssertNil(clients.client(with: first[0].token))
+        XCTAssertNil(clients.client(with: ""))
+    }
+
+    func testClientNamesMustDiffer() throws {
+        let clients = APIClients(store: InMemorySecretStore([.apiToken: "以前的"]))
+        _ = try clients.add("NAS")
+        for name in ["", "  \n", "nas", "原来的令牌", String(repeating: "长", count: 31)] { XCTAssertThrowsError(try clients.add(name), name) }
+        let id = try clients.prepare()[1].id
+        XCTAssertThrowsError(try clients.rename(id, to: "原来的令牌"))
+        XCTAssertEqual(try clients.rename(id, to: "nas").map(\.name), ["原来的令牌", "nas"])
+    }
+
+    /// 读不出来、读不懂的时候不能盖掉，不然别的设备手里的令牌就都失效了。
+    func testUnreadableTokensAreNotOverwritten() throws {
+        final class Locked: SecretStoring, @unchecked Sendable {
+            var changes = 0
+            func secret(for key: SecretKey) -> String? { nil }
+            func hasSecret(for key: SecretKey) -> Bool { true }
+            func setSecret(_ value: String?, for key: SecretKey) { changes += 1 }
+        }
+        let locked = Locked()
+        XCTAssertThrowsError(try APIClients(store: locked).prepare())
+        XCTAssertThrowsError(try APIClients(store: locked).add("NAS"))
+        XCTAssertNil(APIClients(store: locked).client(with: ""))
+        XCTAssertEqual(locked.changes, 0)
+        let newer = InMemorySecretStore([.apiToken: #"[{"以后的": "写法"}]"#])
+        XCTAssertThrowsError(try APIClients(store: newer).add("NAS"))
+        XCTAssertEqual(newer.secret(for: .apiToken), #"[{"以后的": "写法"}]"#)
+    }
+
     // MARK: 运行脚本
 
     private func run(_ body: String, _ router: APIRouter) async throws -> (status: Int, result: APIRouter.RunResult) {
@@ -168,7 +270,7 @@ final class APITests: XCTestCase {
         XCTAssertEqual(record?.id, id)
         XCTAssertEqual(record?.origin, .api)
         XCTAssertEqual(record?.origin.title, "外部接口")
-        XCTAssertEqual(record?.person, "192.168.1.5")
+        XCTAssertEqual(record?.person, "原来的令牌 · 192.168.1.5")
         XCTAssertEqual(record?.arguments, "watch 5 0.5")
         let request = await harness.runner.requests.first
         XCTAssertEqual(request?.arguments.suffix(3), ["watch", "5", "0.5"])
@@ -176,7 +278,7 @@ final class APITests: XCTestCase {
         XCTAssertNil(request?.environment?["BUBBLE_PERSON"])
         let events = await history.events([.api])
         XCTAssertEqual(events.map(\.text), ["运行 电视.py watch 5 0.5"])
-        XCTAssertEqual(events.first?.person, "192.168.1.5")
+        XCTAssertEqual(events.first?.person, "原来的令牌 · 192.168.1.5")
         // 结果只在历史里，不发 iMessage，也不上面板。
         let sent = await harness.sender.sent
         XCTAssertTrue(sent.isEmpty)
