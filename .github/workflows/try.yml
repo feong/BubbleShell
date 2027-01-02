@@ -1,0 +1,45 @@
+name: 临时编译
+
+on:
+  push:
+    branches: [ci-check]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: try-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  dock:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, part: 2 }
+          - { os: xcode-27, part: 3 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p "$RUNNER_TEMP/screenshots"
+          open "x-apple.systempreferences:com.apple.Desktop-Settings.extension"; sleep 12
+          osascript -e 'tell application "System Events" to get name of window 1 of process "System Settings"' || true
+          screencapture -x "$RUNNER_TEMP/screenshots/desktop-settings.png"
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in 1 2 3; do
+            rm -rf "$RUNNER_TEMP/branch"
+            git clone -q --depth 1 -b screenshots "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/branch"
+            cd "$RUNNER_TEMP/branch"; mkdir -p ${{ matrix.part == 1 && 'order' || matrix.os }}; rm -f ${{ matrix.part == 1 && 'order' || matrix.os }}/failed-${{ matrix.part }}.png; mv "$RUNNER_TEMP/screenshots/failed.png" "$RUNNER_TEMP/screenshots/failed-${{ matrix.part }}.png" 2>/dev/null || true; cp "$RUNNER_TEMP"/screenshots/*.png ${{ matrix.part == 1 && 'order' || matrix.os }}/
+            git add -A; git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "界面截图"
+            git push -q origin screenshots && exit 0; cd /; sleep 5
+          done; exit 1
