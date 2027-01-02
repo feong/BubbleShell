@@ -5,6 +5,8 @@ public struct RunRecord: Identifiable, Equatable, Sendable {
     /// 怎么运行起来的。
     public enum Origin: String, CaseIterable, Sendable {
         case manual, trial, schedule, message, external, script, panel
+        /// 局域网里的设备通过接口运行。
+        case api
         /// AI 工具通过 MCP 试运行。
         case agent
 
@@ -17,17 +19,24 @@ public struct RunRecord: Identifiable, Equatable, Sendable {
             case .external: return "快捷指令或终端"
             case .script: return "其他脚本"
             case .panel: return "面板"
+            case .api: return "外部接口"
             case .agent: return "AI 试运行"
             }
         }
 
-        /// 脚本里 BUBBLE_RUN 的值。谁在试运行，对脚本来说都一样。
-        var variable: String { self == .agent ? RunRecord.Origin.trial.rawValue : rawValue }
+        /// 脚本里 BUBBLE_RUN 的值。谁在试运行、从外面的哪里来，对脚本来说都一样。
+        var variable: String {
+            switch self {
+            case .agent: return Self.trial.rawValue
+            case .api: return Self.external.rawValue
+            default: return rawValue
+            }
+        }
 
         /// 不是你当面点的，所以"先询问"对它有效。
         public var isAutomatic: Bool {
             switch self {
-            case .schedule, .message, .external, .script, .agent: return true
+            case .schedule, .message, .external, .script, .api, .agent: return true
             case .manual, .trial, .panel: return false
             }
         }
@@ -59,7 +68,7 @@ public struct RunRecord: Identifiable, Equatable, Sendable {
     public var date: Date
     public var script: String
     public var origin: Origin
-    /// 谁发的消息触发的。
+    /// 谁发的消息触发的。从接口来的，是对方的地址。
     public var person: String?
     public var arguments: String
     /// 完整结果：输出、错误信息、没有运行的原因。

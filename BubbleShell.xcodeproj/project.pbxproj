@@ -10,6 +10,7 @@
 		A6E700000000000000000001 /* AgentCore in Frameworks */ = {isa = PBXBuildFile; productRef = A6E700000000000000000002 /* AgentCore */; };
 		A6E700000000000000000021 /* 脚本.md in Resources */ = {isa = PBXBuildFile; fileRef = A6E700000000000000000022 /* 脚本.md */; };
 		A6E700000000000000000023 /* 卡片.md in Resources */ = {isa = PBXBuildFile; fileRef = A6E700000000000000000024 /* 卡片.md */; };
+		A6E700000000000000000027 /* 接口.md in Resources */ = {isa = PBXBuildFile; fileRef = A6E700000000000000000026 /* 接口.md */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -18,6 +19,7 @@
 		A6E70000000000000000000A /* BubbleShell.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BubbleShell.entitlements; sourceTree = "<group>"; };
 		A6E700000000000000000022 /* 脚本.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "脚本.md"; sourceTree = "<group>"; };
 		A6E700000000000000000024 /* 卡片.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "卡片.md"; sourceTree = "<group>"; };
+		A6E700000000000000000026 /* 接口.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "接口.md"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -72,6 +74,7 @@
 			children = (
 				A6E700000000000000000022 /* 脚本.md */,
 				A6E700000000000000000024 /* 卡片.md */,
+				A6E700000000000000000026 /* 接口.md */,
 			);
 			path = docs;
 			sourceTree = "<group>";
@@ -146,6 +149,7 @@
 			files = (
 				A6E700000000000000000021 /* 脚本.md in Resources */,
 				A6E700000000000000000023 /* 卡片.md in Resources */,
+				A6E700000000000000000027 /* 接口.md in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -213,7 +217,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -222,7 +226,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.8.0;
+				MARKETING_VERSION = 0.9.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.feong.BubbleShell;
 				PRODUCT_MODULE_NAME = BubbleShell;
 				PRODUCT_NAME = "BubbleShell";
@@ -237,7 +241,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -246,7 +250,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.8.0;
+				MARKETING_VERSION = 0.9.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.feong.BubbleShell;
 				PRODUCT_MODULE_NAME = BubbleShell;
 				PRODUCT_NAME = "BubbleShell";

@@ -6,32 +6,23 @@ struct APITab: View {
 
     private var api: Binding<APISettings> { $model.settings.api }
 
-    private var host: String {
-        guard model.settings.api.allowsLAN else { return "127.0.0.1" }
-        let address = NetworkInterfaces.current().first { !$0.isLoopback && $0.addressBytes.count == 4 && $0.name.hasPrefix("en") }
-        return address?.address ?? "127.0.0.1"
-    }
+    private var curlExample: String { APIExample.message(base: model.apiBase, token: model.apiToken) }
 
-    private var base: String { "http://\(host):\(model.settings.api.port)" }
-
-    private var curlExample: String {
-        """
-        curl -X POST \(base)/v1/messages \\
-          -H 'Authorization: Bearer \(model.apiToken)' \\
-          -H 'Content-Type: application/json' \\
-          -d '{"text": "备份完成"}'
-        """
+    /// 能由接口运行的脚本。
+    private var runnable: String {
+        let names = model.scripts.map(\.fileName).filter { model.settings[script: $0].allowsAPI }
+        return names.isEmpty ? "还没有" : names.map { model.settings[script: $0].isEnabled ? $0 : "\($0)（已关掉）" }.joined(separator: "、")
     }
 
     var body: some View {
         Form {
             Section {
-                Toggle("打开接口", isOn: api.isEnabled)
+                Toggle("打开接口", isOn: api.isEnabled).accessibilityIdentifier("api.enabled")
                 Toggle("允许局域网里的其他设备访问", isOn: api.allowsLAN)
                 TextField("端口", value: api.port, format: .number.grouping(.never))
                 if case .failed(let reason) = model.serverState { Text(reason).foregroundStyle(.red) }
             } footer: {
-                Text("只接受局域网里的请求。接口用的是 HTTP，令牌在局域网里没有加密，请只在信任的网络里打开。这个接口只能发消息，不能运行脚本。").note()
+                Text("只接受局域网里的请求。接口用的是 HTTP，令牌在局域网里没有加密，请只在信任的网络里打开。").note()
             }
 
             Section("收件人") {
@@ -61,13 +52,21 @@ struct APITab: View {
                 CopyButton(text: curlExample)
             }
         } header: {
-            Text("发消息接口")
+            Text("发消息")
         } footer: {
             Text("加上 \"to\" 字段可以指定收件人，不写就发给默认收件人。").note()
         }
 
         Section {
-            tokenRow("Webhook 地址", "\(base)/hook/\(model.webhookToken)") { model.regenerateWebhookToken() }
+            LabeledContent("允许运行的脚本", value: runnable)
+        } header: {
+            Text("运行脚本")
+        } footer: {
+            Text("用的是上面那个令牌，拿到它的人随时能运行这些脚本。每个脚本在自己的页面上单独打开“允许外部接口触发”，那里也有调用的例子。").note()
+        }
+
+        Section {
+            tokenRow("Webhook 地址", "\(model.apiBase)/hook/\(model.webhookToken)") { model.regenerateWebhookToken() }
         } header: {
             Text("Webhook")
         } footer: {

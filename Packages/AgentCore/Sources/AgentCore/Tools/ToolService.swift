@@ -105,7 +105,7 @@ public actor ToolService {
 
     // MARK: 运行脚本
 
-    /// 只能从这台 Mac 上来，局域网接口没有这个功能。
+    /// 只能从这台 Mac 上来。局域网里的设备走 APIRouter，要脚本自己打开了才行。
     private func run(_ script: String, _ arguments: [String], _ input: Data?, from context: RunCenter.Context?) async -> ExternalResult {
         let report = await runs.run(.init(
             script: script, arguments: arguments, origin: context == nil ? .external : .script, input: input, asker: context?.asker,

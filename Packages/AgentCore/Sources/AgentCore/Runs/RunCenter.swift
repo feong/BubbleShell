@@ -29,6 +29,8 @@ public actor RunCenter {
         public var draft: Data?
         /// 由别的脚本运行时，最初是谁在 iPhone 上发的消息。
         public var asker: Contact?
+        /// 从接口来的，是哪个地址。
+        public var caller: String?
         /// 这一次最多运行多少秒，nil 表示按设置。
         public var timeoutSeconds: Int?
         /// AI 试运行时才有，包括它里面再运行的脚本。
@@ -41,6 +43,8 @@ public actor RunCenter {
         var slot: Scheduler.Slot?
         /// 是脚本自己约好的那次。
         var booking: Booking?
+        /// 开始跑了，或者开始等你同意了，就说一声。
+        var begun: (@Sendable (_ run: Int64, _ isWaiting: Bool) -> Void)?
 
         public init(
             script: String, arguments: [String] = [], origin: RunRecord.Origin,
@@ -85,6 +89,13 @@ public actor RunCenter {
         public var isKnownOnPhone = false
         /// 必须填的设置项没填，所以没有运行。
         public var isMissingSettings = false
+    }
+
+    /// 在后台运行的，到哪一步了。
+    enum Progress: Equatable, Sendable {
+        /// 还在跑，或者在等你同意。
+        case going(run: Int64, isWaiting: Bool)
+        case finished(Report)
     }
 
     /// 正在运行或者在等回答的一次。
@@ -223,7 +234,8 @@ public actor RunCenter {
         let person = request.trigger?.contact
         /// 记下这次运行，触发它的消息也归到这里。
         func begin(_ name: String, arguments: String = "", outcome: RunRecord.Outcome, output: String? = nil) async -> Int64 {
-            let run = await history.begin(name, origin: origin, person: request.asker?.name ?? request.booking?.person, arguments: arguments, outcome: outcome, output: output)
+            let person = request.asker?.name ?? request.booking?.person ?? request.caller
+            let run = await history.begin(name, origin: origin, person: person, arguments: arguments, outcome: outcome, output: output)
             if let entry = request.trigger?.entry { await history.assign(entry, to: run) }
             return run
         }
@@ -279,10 +291,12 @@ public actor RunCenter {
             // AI 要用真的密钥时，不管设没设"先问我"，每次都问。
             let secrets = request.wantsSecrets ? chosen.filter { $0.value == nil }.map(\.setting.question) : []
             if origin.isAutomatic, options.asksFirst || !secrets.isEmpty {
+                request.begun?(run, true)
                 _ = try await ask(origin == .agent ? .confirmTrial(secrets: secrets) : .confirm, in: context, contact: settings.owner)
             }
             let values = try await complete(request.arguments, for: script, in: context)
             await history.start(run, arguments: values.map(ShellText.quote).joined(separator: " "))
+            request.begun?(run, false)
             let process = try await process(
                 script, arguments: values, settings: try await self.values(of: chosen, for: name, in: context, allowsSecrets: request.wantsSecrets),
                 in: context, input: request.input, trigger: request.trigger,
@@ -314,15 +328,43 @@ public actor RunCenter {
         }
     }
 
-    /// 输出的卡片放不放到面板上。试运行的不算，给快捷指令和别的脚本用的也不算；面板刷新时没有参数，所以另外给了参数的也不算。
+    /// 在后台运行，最多等 seconds 秒。到时候还没跑完就先回来，脚本接着跑；0 表示一开始跑就回来。没能开始的，当场给出原因。
+    func start(_ request: Request, waiting seconds: TimeInterval = 0) async -> Progress {
+        enum Step { case going(Int64, Bool), finished(Report), late }
+        let (steps, line) = AsyncStream<Step>.makeStream()
+        var request = request
+        request.begun = { line.yield(.going($0, $1)) }
+        Task { [request] in
+            line.yield(.finished(await run(request)))
+            line.finish()
+        }
+        let timer = Task {
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            line.yield(.late)
+        }
+        defer { timer.cancel() }
+        var isLate = seconds <= 0
+        var latest: (run: Int64, isWaiting: Bool)?
+        for await step in steps {
+            switch step {
+            case .finished(let report): return .finished(report)
+            case .going(let run, let isWaiting): latest = (run, isWaiting)
+            case .late: isLate = true
+            }
+            if isLate, let latest { return .going(run: latest.run, isWaiting: latest.isWaiting) }
+        }
+        return .finished(Report(script: request.script, outcome: .stopped, text: "已停止。"))
+    }
+
+    /// 输出的卡片放不放到面板上。试运行的不算，给快捷指令、别的设备和别的脚本用的也不算；面板刷新时没有参数，所以另外给了参数的也不算。
     private static func belongsOnPanel(_ request: Request, _ script: ScriptInfo, values: [String]) -> Bool {
         [.manual, .schedule, .message].contains(request.origin) && request.draft == nil && request.rehearsal == nil && request.input == nil
             && values.map(Optional.some) == script.parameters.map(\.fallback)
     }
 
     private func reasonNotToStart(_ script: String, origin: RunRecord.Origin) -> String? {
-        // 关掉的，别的程序和别的脚本也不能运行。定时、消息和面板在来这里以前就挡住了。
-        if origin == .external || origin == .script, !settings[script: script].isEnabled { return "“\(script)”已经关掉了。" }
+        // 关掉的，别的程序、别的设备和别的脚本也不能运行。定时、消息和面板在来这里以前就挡住了。
+        if [.external, .script, .api].contains(origin), !settings[script: script].isEnabled { return "“\(script)”已经关掉了。" }
         let formal = entries.values.filter { $0.context.origin != .panel }
         if origin == .schedule, formal.contains(where: { $0.context.script == script && $0.context.origin == .schedule }) {
             return "上一次定时还没跑完，这次跳过了。"
@@ -443,8 +485,8 @@ public actor RunCenter {
 
     /// 按声明的参数把值补齐。给了的先检查，没给的用默认值，再没有就问。
     private func complete(_ arguments: [String], for script: ScriptInfo, in context: Context) async throws -> [String] {
-        // 快捷指令和 AI 自己会补上，这里停下来等反而会让它卡住。
-        let canAsk = ![.external, .script, .agent].contains(context.origin)
+        // 快捷指令、别的设备和 AI 自己会补上，这里停下来等反而会让它卡住。
+        let canAsk = ![.external, .script, .api, .agent].contains(context.origin)
         var values: [String] = []
         for (index, parameter) in script.parameters.enumerated() {
             if index < arguments.count, !arguments[index].isEmpty {

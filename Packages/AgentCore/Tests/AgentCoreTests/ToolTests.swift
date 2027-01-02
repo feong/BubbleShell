@@ -36,6 +36,40 @@ final class ToolTests: XCTestCase {
         ))
     }
 
+    // MARK: 从局域网接口运行
+
+    /// 被外面叫醒以后，脚本自己约下一次，想通知就自己发。
+    func testRunFromTheInterface() async throws {
+        var settings = Harness.settings
+        settings[script: "电视.sh"].allowsAPI = true
+        await harness.core.update(settings)
+        try harness.secrets.setSecret("token", for: .apiToken)
+        try harness.add("电视.sh", "#!/bin/bash\n# @command tv\nbubble next 1m watch_tick && bubble send 开始看了\necho \"$1 $BUBBLE_RUN\"\n", permissions: 0o755)
+        let router = APIRouter(settings: settings, secrets: harness.secrets, core: harness.core)
+        let response = await router.respond(
+            to: HTTPRequest(
+                method: "POST", path: "/v1/run", headers: ["authorization": "Bearer token"],
+                body: Data(#"{"script": "tv", "arguments": ["watch"], "async": false}"#.utf8)
+            ),
+            remote: "192.168.1.5"
+        )
+        let result = try JSONDecoder().decode(APIRouter.RunResult.self, from: response.body)
+        XCTAssertEqual(response.status, 200, result.error ?? "")
+        XCTAssertEqual(result.script, "电视.sh")
+        XCTAssertEqual(result.output, "watch external\n")
+        let booking = await harness.core.scheduler.upcoming.bookings["电视.sh"]
+        XCTAssertEqual(booking?.arguments, ["watch_tick"])
+        XCTAssertNil(booking?.person)
+        let texts = await harness.sender.texts
+        XCTAssertEqual(texts, ["开始看了"])
+
+        // 到点以后按约好的参数再运行，那次算定时。
+        for task in await harness.core.runDue(now: Date().addingTimeInterval(61)) { await task.value }
+        let runs = await harness.core.history.runs(of: "电视.sh")
+        XCTAssertEqual(runs.map(\.origin), [.schedule, .api])
+        XCTAssertEqual(runs.first?.arguments, "watch_tick")
+    }
+
     // MARK: 发消息
 
     func testSend() async throws {

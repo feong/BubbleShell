@@ -46,6 +46,7 @@ done
 
 [ "$(status "http://127.0.0.1:$PORT/v1/health")" = 200 ] || fail "接口没有应答"
 [ "$(status -X POST -d '{"text":"x"}' "http://127.0.0.1:$PORT/v1/messages")" = 401 ] || fail "没带令牌的请求没有被拒绝"
+[ "$(status -X POST -d '{"script":"回声.sh"}' "http://127.0.0.1:$PORT/v1/run")" = 401 ] || fail "没带令牌也能运行脚本"
 [ "$(status -X POST -d x "http://127.0.0.1:$PORT/hook/wrong")" = 401 ] || fail "令牌不对的 webhook 没有被拒绝"
 
 # 从外面运行脚本，拿到输出和退出码。脚本里能用 bubble，外面不能。
@@ -98,7 +99,7 @@ def call(tool, **arguments):
 
 ask("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "smoke-test", "version": "1"}})
 guide = call("read_guide")
-assert all(word in guide for word in ("bubble send", "bubble next clear", "SF Symbols")), guide[:200]
+assert all(word in guide for word in ("bubble send", "bubble next clear", "SF Symbols", "POST /v1/run", "rest_command")), guide[:200]
 script = "#!/bin/bash\n# 试试 MCP\necho \"$BUBBLE_RUN $1\"\nbubble send 不会真的发\n"
 tried = call("try_script", name="MCP.sh", content=script, arguments=["甲 乙"])
 assert "trial 甲 乙" in tried and "没有真的做" in tried, tried

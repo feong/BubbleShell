@@ -148,7 +148,7 @@ private struct ScriptRow: View {
         return script.takesAnything && table.fallbackOccupant(besides: script.fileName) != nil ? "已经有脚本接其他所有消息了" : nil
     }
 
-    /// 什么时候运行：定时、消息、面板，都没有就是手动。
+    /// 什么时候运行：定时、消息、外部接口、面板，都没有就是手动。
     private var subtitle: String {
         guard settings.isEnabled else { return "已关掉" }
         if missing > 0 { return "还有 \(missing) 项设置没填" }
@@ -158,6 +158,7 @@ private struct ScriptRow: View {
         if settings.message != nil {
             if let word = script.words.first { parts.append("命令“\(word)”") } else if script.takesAnything { parts.append("其他所有消息") }
         }
+        if settings.allowsAPI { parts.append("外部接口") }
         if let card = model.shownCards.first(where: { $0.id == script.fileName }) {
             parts.append("面板")
             if let interval = card.card?.refresh { parts.append("每 \(ScheduleParser.describe(seconds: Int(interval)))") }

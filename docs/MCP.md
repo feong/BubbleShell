@@ -32,7 +32,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 
 | 工具 | 做什么 |
 | --- | --- |
-| `read_guide` | 读写脚本的完整说明，就是[写脚本](脚本.md)和[画卡片](卡片.md)这两篇 |
+| `read_guide` | 读写脚本的完整说明，就是[写脚本](脚本.md)和[画卡片](卡片.md)这两篇，加上接口说明里的[运行脚本](接口.md#运行脚本) |
 | `list_scripts` | 列出脚本：说明、参数、设置项填了没有、现在会怎么自动运行 |
 | `read_script` | 读一个脚本的内容 |
 | `create_script` | 新建一个脚本，已经有同名的会失败 |
@@ -41,7 +41,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 | `recent_runs` | 看一个脚本最近几次的运行结果 |
 | `check_card` | 检查卡片的 JSON 有没有写错 |
 
-它不能删除和改名，也不能改设置项的值、定时、收不收 iMessage、谁能用。这些要你自己在脚本的页面里设。命令、子命令和别名写在脚本里，它能写，和别的脚本重复时会当场告诉它归了谁。
+它不能删除和改名，也不能改设置项的值、定时、收不收 iMessage、谁能用、允不允许外部接口触发。这些要你自己在脚本的页面里设。命令、子命令和别名写在脚本里，它能写，和别的脚本重复时会当场告诉它归了谁。
 
 它写的卡片也不会自己跑到面板上：试运行的不算，要你点一次"运行"，或者脚本按你设的定时、命令真的运行过。你隐藏了的，它改了也不会回来。
 

@@ -1,7 +1,7 @@
 import AgentCore
 import SwiftUI
 
-/// 什么时候运行：定时，还有收到 iMessage 时。开着的图标有颜色，没开的是灰的。
+/// 什么时候运行：定时、收到 iMessage 时，还有局域网里的设备触发时。开着的图标有颜色，没开的是灰的。
 struct ScriptTriggers: View {
     let script: ScriptInfo
     @Binding var settings: ScriptSettings
@@ -14,7 +14,7 @@ struct ScriptTriggers: View {
     private var hasSchedule: Bool { booking != nil || settings.schedules.contains { !$0.isPaused } }
 
     /// 没有任何自动运行的方式。
-    private var isManual: Bool { !hasSchedule && settings.message == nil && !model.settings.isShownOnPanel(name) }
+    private var isManual: Bool { !hasSchedule && settings.message == nil && !settings.allowsAPI && !model.settings.isShownOnPanel(name) }
 
     var body: some View {
         Section {
@@ -28,6 +28,7 @@ struct ScriptTriggers: View {
                 scheduleNotes
             }
             MessageTriggerRow(script: script, settings: $settings)
+            APITriggerRow(script: script, settings: $settings)
         } header: {
             HStack {
                 Text("触发方式")
@@ -218,6 +219,53 @@ private struct MessageTriggerRow: View {
                 if isOn { settings.message?.allowed.insert(contact.id) } else { settings.message?.allowed.remove(contact.id) }
             }
         )
+    }
+}
+
+/// 局域网里的设备能不能用接口运行它。例子拷走就能用。
+private struct APITriggerRow: View {
+    let script: ScriptInfo
+    @Binding var settings: ScriptSettings
+
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.openSettings) private var openSettings
+
+    private func example(token: String) -> String { APIExample.run(script, base: model.apiBase, token: token) }
+
+    var body: some View {
+        TriggerRow(title: "允许外部接口触发", icon: "network", color: settings.allowsAPI && settings.isEnabled ? .blue : nil) {
+            Switch(title: "允许外部接口触发", isOn: $settings.allowsAPI).accessibilityIdentifier("script.api")
+        } content: {
+            if settings.allowsAPI { details } else {
+                Text("局域网里的 Home Assistant、NAS、手机发一个 HTTP 请求就能运行它。").note()
+            }
+        }
+    }
+
+    @ViewBuilder private var details: some View {
+        if LibraryScript.named(script.fileName)?.isDangerous ?? false {
+            Label("拿到接口令牌的设备，等于能完全控制这台 Mac。", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange).font(.callout)
+        }
+        if !model.settings.api.isEnabled {
+            HStack(spacing: 4) {
+                Text("现在没有打开接口。").foregroundStyle(.orange)
+                Button("去打开") {
+                    model.settingsTab = .api
+                    openSettings()
+                }
+                .buttonStyle(.link)
+            }
+            .font(.callout)
+        } else if !model.apiToken.isEmpty {
+            HStack(alignment: .top) {
+                Text(example(token: "••••••")).font(.callout.monospaced()).textSelection(.enabled)
+                    .accessibilityIdentifier("script.api.example")
+                Spacer(minLength: 8)
+                CopyButton(text: example(token: model.apiToken)).accessibilityIdentifier("script.api.copy")
+            }
+            Text("点右边拷贝，里面是真的令牌。arguments 里写交给脚本的参数。").note()
+        }
     }
 }
 

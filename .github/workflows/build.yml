@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     # 只改说明不用重新编译，打包进 app 的这两篇除外。
-    paths: ["**", "!**.md", "!docs/**", "docs/脚本.md", "docs/卡片.md"]
+    paths: ["**", "!**.md", "!docs/**", "docs/脚本.md", "docs/卡片.md", "docs/接口.md"]
   pull_request:
   workflow_dispatch:
 

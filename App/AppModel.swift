@@ -124,7 +124,7 @@ final class AppModel: ObservableObject {
             sender: sender, historyFile: paths.historyFile, secrets: secrets,
             makeLLM: { try LLMClientFactory.make(settings: $0, apiKey: secrets.secret(for: .llmAPIKey)) }
         ))
-        let router = APIRouter(settings: settings, secrets: secrets, messenger: core.messenger, history: core.history)
+        let router = APIRouter(settings: settings, secrets: secrets, core: core)
 
         let system = ProcessInfo.processInfo.operatingSystemVersion
         let access = (try? JSONFile.load(AccessRecord.self, from: paths.accessFile)) ?? AccessRecord()
@@ -316,6 +316,12 @@ final class AppModel: ObservableObject {
             alertMessage = error.localizedDescription
             return ""
         }
+    }
+
+    /// 别的设备用的地址。
+    var apiBase: String {
+        let lan = NetworkInterfaces.current().first { !$0.isLoopback && $0.addressBytes.count == 4 && $0.name.hasPrefix("en") }
+        return "http://\(settings.api.allowsLAN ? lan?.address ?? "127.0.0.1" : "127.0.0.1"):\(settings.api.port)"
     }
 
     func regenerateAPIToken() { apiToken = makeToken(.apiToken) }

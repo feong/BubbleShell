@@ -204,6 +204,13 @@ final class AgentTests: XCTestCase {
         XCTAssertTrue(runs.text.contains("参数：公开"), runs.text)
         XCTAssertFalse(runs.text.contains("1234"))
         XCTAssertFalse(runs.text.contains("小明"))
+        // 从接口来的没有谁的消息，只是记着对方的地址。
+        var request = RunCenter.Request(script: "旧的.sh", arguments: ["叫醒"], origin: .api)
+        request.caller = "192.168.1.5"
+        _ = await harness.core.runs.run(request)
+        let called = try await call("recent_runs", ["name": "旧的.sh", "limit": 1])
+        XCTAssertTrue(called.text.contains("外部接口，成功"), called.text)
+        XCTAssertTrue(called.text.contains("参数：叫醒"), called.text)
     }
 
     func testOnlyWorksWhenTurnedOn() async throws {
@@ -380,6 +387,10 @@ final class AgentTests: XCTestCase {
         XCTAssertGreaterThan(commands.count, 7)
         for command in commands { XCTAssertTrue(CommandLineTool.usage.contains("bubble \(command) "), command) }
         for option in try all(#"\bbubble [a-z]+ (--[a-z]+)"#) { XCTAssertTrue(CommandLineTool.usage.contains(option), option) }
+
+        // 接口说明里只有运行脚本那一节。
+        for text in ["\n## 运行脚本\n", "\n### 从 Home Assistant 运行\n", "`POST /v1/run`", "rest_command:", "| 409 |"] { XCTAssertTrue(guide.contains(text), text) }
+        XCTAssertFalse(guide.contains("/hook/"))
 
         let origins = Set(RunRecord.Origin.allCases.map(\.variable))
         for origin in origins { XCTAssertTrue(guide.contains("`\(origin)` "), origin) }

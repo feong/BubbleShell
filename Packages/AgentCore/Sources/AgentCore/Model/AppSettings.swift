@@ -222,7 +222,7 @@ public struct LLMSettings: Codable, Equatable, Sendable {
     }
 }
 
-/// 局域网里的其他应用用来发消息的接口。它不能运行脚本。
+/// 局域网里的其他应用用来发消息、运行脚本的接口。能运行哪些脚本，在各个脚本的设置里一个一个打开。
 public struct APISettings: Codable, Equatable, Sendable {
     public var isEnabled = false
     public var port = 8765

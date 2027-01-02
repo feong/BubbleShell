@@ -25,7 +25,7 @@ struct ScriptDetail: View {
                 ForEach(script.problems, id: \.self) { Warning($0) }
                 if let report = model.results[name] { RunResultView(report: report) }
             } footer: {
-                if !options.isEnabled { Text("现在关掉了，定时、iMessage 和快捷指令都不会运行它。自己点“运行”还可以。").note() }
+                if !options.isEnabled { Text("现在关掉了，定时、iMessage、外部接口和快捷指令都不会运行它。自己点“运行”还可以。").note() }
             }
             ScriptTriggers(script: script, settings: settings)
             ScriptSettingsSection(script: script)

@@ -51,9 +51,9 @@ jobs:
               --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
             [ -n "$RUN" ] && break
             # 只改了说明或工作流的提交不影响成品，接着往前找。
-            # 打包进 app 的两篇说明除外。
+            # 打包进 app 的三篇说明除外。
             git diff --quiet "$SHA^" "$SHA" -- . ':(exclude)*.md' ':(exclude)docs' ':(exclude).github' \
-              && git diff --quiet "$SHA^" "$SHA" -- docs/脚本.md docs/卡片.md \
+              && git diff --quiet "$SHA^" "$SHA" -- docs/脚本.md docs/卡片.md docs/接口.md \
               || { echo "::error::最新的代码还没有通过“编译和测试”，等它变绿再发布"; exit 1; }
           done
           [ -n "$RUN" ] || { echo "::error::没有找到检查通过的成品"; exit 1; }
@@ -104,6 +104,9 @@ jobs:
 
       - name: 走一遍推迟定时、列表筛选和面板
         run: ./scripts/trigger-test.sh "$RUNNER_TEMP/screenshots"
+
+      - name: 走一遍从局域网接口运行脚本
+        run: ./scripts/api-test.sh "$RUNNER_TEMP/screenshots"
 
       - name: 走一遍授权引导
         run: ./scripts/guide-test.sh "$RUNNER_TEMP/screenshots"

@@ -70,11 +70,11 @@ struct AgentTool {
     static let all: [AgentTool] = [
         AgentTool(
             kind: .list, name: "list_scripts", title: "列出脚本",
-            description: "列出 BubbleShell 里的脚本：文件名、说明、参数、设置项填了没有，以及现在会怎么自动运行（定时、收到消息、面板）。", isReadOnly: true
+            description: "列出 BubbleShell 里的脚本：文件名、说明、参数、设置项填了没有，以及现在会怎么自动运行（定时、收到消息、外部接口、面板）。", isReadOnly: true
         ),
         AgentTool(
             kind: .guide, name: "read_guide", title: "读写脚本的说明",
-            description: "怎么给 BubbleShell 写脚本的完整说明：说明、参数和设置项怎么声明、脚本里的 bubble 命令、环境变量、画卡片的 JSON 格式。写或改脚本之前先读一遍。",
+            description: "怎么给 BubbleShell 写脚本的完整说明：说明、参数和设置项怎么声明、脚本里的 bubble 命令、环境变量、画卡片的 JSON 格式，还有局域网里的设备（例如 Home Assistant）怎么用 HTTP 运行脚本。写或改脚本之前先读一遍。",
             isReadOnly: true
         ),
         AgentTool(
@@ -85,7 +85,7 @@ struct AgentTool {
             kind: .create, name: "create_script", title: "新建脚本",
             description: """
             新建一个脚本，已经有同名的会失败。开头第一行注释就是它的说明，@param 声明参数，@setting 声明设置项，@command 声明 iMessage 命令。\
-            新建的脚本不会自己运行；定时、收不收 iMessage、谁能用，都要请用户在 BubbleShell 里设，你改不了。
+            新建的脚本不会自己运行；定时、收不收 iMessage、谁能用、允不允许外部接口触发，都要请用户在 BubbleShell 里设，你改不了。
             """,
             inputs: [
                 .text("name", "文件名，带扩展名，例如 备份.sh、天气.py。不能是路径"),
@@ -96,7 +96,7 @@ struct AgentTool {
             kind: .update, name: "update_script", title: "修改脚本",
             description: """
             用新的完整内容换掉一个脚本，说明和参数也在内容里改。别处改过的话会失败，要重新读了再改。\
-            已经设了定时、消息或面板的脚本，改完马上生效，所以先用 try_script 的 content 试过再改。改之前的内容会留在 BubbleShell 的历史里，用户可以换回来。
+            已经设了定时、消息、外部接口或面板的脚本，改完马上生效，所以先用 try_script 的 content 试过再改。改之前的内容会留在 BubbleShell 的历史里，用户可以换回来。
             """,
             inputs: [
                 script, .text("content", "改好的完整内容"), .text("version", "read_script 给的版本号")

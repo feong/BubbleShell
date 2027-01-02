@@ -116,7 +116,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 | `bubble next 5m` | 过 5 分钟再运行自己一次：临时盯一会儿、失败了重试；定时没事时用它少跑几次 |
 | `bubble mute 2小时` | 免打扰，结束时汇总成一条 |
 
-反过来，系统的"快捷指令"、终端和别的程序也能运行这里的脚本，局域网里的设备可以通过接口给你发消息。
+反过来，系统的"快捷指令"、终端和别的程序也能运行这里的脚本，局域网里的设备（Home Assistant、NAS 等）可以通过[接口](docs/接口.md)给你发消息，也可以运行你允许的脚本。
 
 ## 文档
 
@@ -125,7 +125,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 - [让 AI 写脚本](docs/MCP.md)：接上 Claude Code 等工具
 - [和快捷指令一起用](docs/快捷指令.md)
 - [安装说明](docs/安装.md)：给权限、更新、自己编译
-- [局域网接口](docs/接口.md)
+- [局域网接口](docs/接口.md)：发消息、运行脚本、Home Assistant 的写法
 - [原理和限制](docs/原理和限制.md)
 - [更新记录](CHANGELOG.md)
 
@@ -135,7 +135,7 @@ claude mcp add --scope user bubbleshell -- /Applications/BubbleShell.app/Content
 
 - 只认白名单里的 iMessage 地址，每个脚本单独选给谁用。陌生人、短信、群聊一律不处理。
 - 脚本、开关和谁能用都只能在 Mac 上改。能执行任意命令的那个自带脚本默认关着。
-- 收 iMessage、MCP 和局域网接口都默认关闭。脚本的密钥只存在钥匙串里。
+- 收 iMessage、MCP 和局域网接口都默认关闭。哪些脚本能从接口运行，也要一个一个打开。脚本的密钥只存在钥匙串里。
 
 ## 许可证
 

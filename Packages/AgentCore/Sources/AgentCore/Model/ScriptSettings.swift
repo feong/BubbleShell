@@ -5,11 +5,13 @@ public struct ScriptSettings: Codable, Equatable, Sendable {
     /// 0.5.0 以前，定时的结果发不发可以选。现在只在失败时发，选过别的要说一次。
     public enum OldReport: String, Codable, Sendable { case never, always }
 
-    /// 关掉后，定时、消息和面板都不会运行它，自己点运行还可以。
+    /// 关掉后，定时、消息、接口和面板都不会运行它，自己点运行还可以。
     public var isEnabled = true
     public var schedules: [ScriptSchedule] = []
     /// nil 表示收到消息不会运行。
     public var message: MessageTrigger?
+    /// 局域网接口能不能运行它。默认不能，拿着令牌的设备不会因为换了新版就多出本事来。
+    public var allowsAPI = false
     /// 自动运行前先问一声。自己点运行时不问，因为那本来就是你要运行。
     public var asksFirst = false
     public var oldReport: OldReport?
@@ -22,13 +24,14 @@ public struct ScriptSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case isEnabled, schedules, message, asksFirst, oldReport, report, timeoutSeconds, values, secrets }
+    enum CodingKeys: String, CodingKey { case isEnabled, schedules, message, allowsAPI, asksFirst, oldReport, report, timeoutSeconds, values, secrets }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         isEnabled = try c.value(.isEnabled, or: isEnabled)
         schedules = try c.value(.schedules, or: schedules)
         message = try c.decodeIfPresent(MessageTrigger.self, forKey: .message)
+        allowsAPI = try c.value(.allowsAPI, or: allowsAPI)
         asksFirst = try c.value(.asksFirst, or: asksFirst)
         oldReport = try c.decodeIfPresent(OldReport.self, forKey: .oldReport)
         // 没有定时的，这一项本来就没有用上。
@@ -43,6 +46,7 @@ public struct ScriptSettings: Codable, Equatable, Sendable {
         try c.encode(isEnabled, forKey: .isEnabled)
         try c.encode(schedules, forKey: .schedules)
         try c.encodeIfPresent(message, forKey: .message)
+        try c.encode(allowsAPI, forKey: .allowsAPI)
         try c.encode(asksFirst, forKey: .asksFirst)
         try c.encodeIfPresent(oldReport, forKey: .oldReport)
         try c.encodeIfPresent(timeoutSeconds, forKey: .timeoutSeconds)

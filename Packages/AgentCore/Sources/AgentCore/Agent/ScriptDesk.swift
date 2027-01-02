@@ -120,6 +120,7 @@ public actor ScriptDesk {
         let schedules = options.schedules.filter { !$0.isPaused }.map(\.spec.summary)
         var uses = schedules.isEmpty ? [] : ["定时（\(schedules.joined(separator: "、"))）"]
         if options.message != nil, !script.commands.isEmpty || script.takesAnything { uses.append("收到消息时") }
+        if options.allowsAPI { uses.append("局域网里的设备通过接口触发时") }
         if settings.isShownOnPanel(script.fileName) { uses.append("在面板上刷新时") }
         guard !uses.isEmpty else { return nil }
         return "会自动运行：" + uses.joined(separator: "、") + (options.isEnabled ? "" : "，但现在关掉了")
@@ -220,7 +221,8 @@ public actor ScriptDesk {
 
     /// 有人发消息触发的，或者中间有人回答过问题的，参数和输出里都可能有消息的内容。
     private func isPrivate(_ run: RunRecord) async -> Bool {
-        if run.person != nil || run.origin == .message { return true }
+        // 从接口来的，person 只是对方的地址。
+        if run.origin == .message || run.person != nil && run.origin != .api { return true }
         return await history.messages(in: run.id).contains { [.received, .question, .answer, .unanswered].contains($0.direction) }
     }
 

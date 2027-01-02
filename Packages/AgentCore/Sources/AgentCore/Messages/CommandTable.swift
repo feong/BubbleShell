@@ -70,6 +70,21 @@ public struct CommandTable: Equatable, Sendable {
     }
 }
 
+extension ScriptLibrary {
+    /// 先当文件名找，没有再当脚本声明的命令找。收 iMessage 的脚本里归谁，这里也归谁。
+    func find(_ name: String, orCommandIn settings: AppSettings) throws -> ScriptInfo {
+        do { return try find(name) } catch ScriptError.notFound(_) {
+            let scripts = list()
+            if let owner = CommandTable(scripts: scripts, settings: settings).script(for: name)?.script { return try find(owner) }
+            let key = ScriptCommand.key(name)
+            let declaring = scripts.filter { $0.words.contains { ScriptCommand.key($0) == key } }
+            guard let script = declaring.first else { throw ScriptError.notFound(name) }
+            guard declaring.count == 1 else { throw ReasonError("有几个脚本都声明了命令“\(name)”，请写文件名。") }
+            return script
+        }
+    }
+}
+
 /// 从 0.4.0 更新时，把填在设置里的命令写进脚本的结果。
 public struct CommandMove: Equatable, Sendable {
     public struct Edit: Equatable, Sendable {

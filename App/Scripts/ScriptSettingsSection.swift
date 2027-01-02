@@ -39,7 +39,7 @@ struct ScriptSettingsSection: View {
     private var note: String {
         guard model.settings.missingSettings(of: script).isEmpty else { return "点“运行”会先让你把没填的填上。" }
         let hasSecret = script.settings.contains { $0.kind == .secret }
-        return "改了就存下来，从下次运行开始用，手动、定时、收到消息和面板都一样。" + (hasSecret ? "密钥存在钥匙串里。" : "")
+        return "改了就存下来，从下次运行开始用，不管怎么触发都一样。" + (hasSecret ? "密钥存在钥匙串里。" : "")
     }
 }
 

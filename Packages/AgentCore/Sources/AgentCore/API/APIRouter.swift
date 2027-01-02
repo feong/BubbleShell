@@ -1,6 +1,6 @@
 import Foundation
 
-/// 局域网接口的全部规则：谁能调用、能发给谁、返回什么。
+/// 局域网接口的全部规则：谁能调用、能发给谁、能运行什么、返回什么。
 public actor APIRouter {
     private struct MessageBody: Decodable {
         var to: String?
@@ -14,6 +14,45 @@ public actor APIRouter {
         var detail: String?
     }
 
+    private struct RunBody: Decodable {
+        /// 家里的自动化里，参数常常写成数字。
+        struct Argument: Decodable {
+            var text: String
+
+            init(from decoder: Decoder) throws {
+                let value = try decoder.singleValueContainer()
+                if let text = try? value.decode(String.self) {
+                    self.text = text
+                } else if let whole = try? value.decode(Int.self) {
+                    text = String(whole)
+                } else {
+                    text = String(try value.decode(Double.self))
+                }
+            }
+        }
+
+        var script: String?
+        var arguments: [Argument]?
+        var isAsync: Bool?
+
+        enum CodingKeys: String, CodingKey { case script, arguments, isAsync = "async" }
+    }
+
+    struct RunResult: Codable, Equatable {
+        var ok: Bool
+        /// 在历史里的编号。
+        var runId: Int64?
+        var script: String
+        /// 和历史里的一样：waiting、running、success、failed、stopped。
+        var status: String
+        /// 运行过才有。
+        var exitCode: Int32?
+        var output: String?
+        var errorOutput: String?
+        /// 没能运行的原因。
+        var error: String?
+    }
+
     struct ErrorBody: Codable, Equatable {
         var ok = false
         var error: String
@@ -25,18 +64,26 @@ public actor APIRouter {
     }
 
     public static let maxTextCharacters = 5000
+    /// 要结果的最多等这么久。没跑完的不会停，接着在后台跑。
+    public static let maximumWait: TimeInterval = 60
 
     private var settings: AppSettings
     private let secrets: SecretStoring
     private let messenger: Messenger
     private let history: HistoryStore
+    private let library: ScriptLibrary
+    private let runs: RunCenter
+    private let maximumWait: TimeInterval
     private var limiter = RateLimiter()
 
-    public init(settings: AppSettings, secrets: SecretStoring, messenger: Messenger, history: HistoryStore) {
+    public init(settings: AppSettings, secrets: SecretStoring, core: BubbleCore, maximumWait: TimeInterval = APIRouter.maximumWait) {
         self.settings = settings
         self.secrets = secrets
-        self.messenger = messenger
-        self.history = history
+        self.maximumWait = maximumWait
+        messenger = core.messenger
+        history = core.history
+        library = core.library
+        runs = core.runs
     }
 
     public func update(_ settings: AppSettings) { self.settings = settings }
@@ -49,7 +96,7 @@ public actor APIRouter {
         }
 
         let isWebhook = request.path == "/hook" || request.path.hasPrefix("/hook/")
-        guard isWebhook || request.path == "/v1/messages" else { return Self.error(404, "没有这个地址") }
+        guard isWebhook || ["/v1/messages", "/v1/run"].contains(request.path) else { return Self.error(404, "没有这个地址") }
 
         // 猜令牌也算次数，猜错太多次就先挡住。
         guard limiter.allow("remote:\(remote)", limit: max(1, settings.api.requestsPerMinute), now: now) else {
@@ -61,10 +108,11 @@ public actor APIRouter {
         }
         guard request.method == "POST" else { return Self.error(405, "这个地址只接受 POST", headers: ["Allow": "POST"]) }
 
-        return isWebhook ? await webhook(request, remote: remote) : await message(request, remote: remote)
+        if isWebhook { return await webhook(request, remote: remote) }
+        return request.path == "/v1/run" ? await run(request, remote: remote) : await message(request, remote: remote)
     }
 
-    /// /v1/messages 用请求头里的令牌；webhook 的令牌写在地址里，给不能自定义请求头的应用用。
+    /// /v1/messages 和 /v1/run 用请求头里的令牌；webhook 的令牌写在地址里，给不能自定义请求头的应用用。
     private func isAuthorized(_ request: HTTPRequest, isWebhook: Bool) -> Bool {
         let header = request.headers["authorization"] ?? ""
         let bearer = header.lowercased().hasPrefix("bearer ")
@@ -123,6 +171,56 @@ public actor APIRouter {
         case .delivered, .sent: return .json(200, result)
         case .unconfirmed, .muted: return .json(202, result)
         case .failed: return .json(502, result)
+        }
+    }
+
+    // MARK: 运行脚本
+
+    /// 只运行列表里的、你在它的页面上打开了开关的脚本。输出只还给对方，不发 iMessage。
+    private func run(_ request: HTTPRequest, remote: String) async -> HTTPResponse {
+        guard let body = try? JSONDecoder().decode(RunBody.self, from: request.body) else {
+            return Self.error(400, "内容要是 JSON，例如 {\"script\": \"电视.py\", \"arguments\": [\"watch\"], \"async\": true}")
+        }
+        let wanted = body.script?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !wanted.isEmpty else { return Self.error(400, "没写要运行哪个脚本，script 填文件名") }
+        let arguments = (body.arguments ?? []).map(\.text)
+        guard !arguments.contains(where: { $0.contains("\0") }) else { return Self.error(400, "arguments 里有不是文字的内容") }
+
+        let script: String
+        do { script = try library.find(wanted, orCommandIn: settings).fileName } catch ScriptError.notFound(_) {
+            return Self.error(404, "没有叫“\(wanted.prefix(100))”的脚本，也没有脚本声明这个命令")
+        } catch {
+            return Self.error(400, error.localizedDescription)
+        }
+        // 只为了在“最近的调用”里认得出来，完整的参数在历史里。
+        let call = String(([script] + arguments.map(ShellText.quote)).joined(separator: " ").prefix(500))
+        let options = settings[script: script]
+        let reason: String? = options.allowsAPI ? (options.isEnabled ? nil : "已经关掉了") : "没有打开“允许外部接口触发”"
+        if let reason {
+            await history.log(.api, "没有运行 \(call)，它\(reason)", person: remote)
+            return Self.error(403, "“\(script)”\(reason)，请在 BubbleShell 里这个脚本的页面上打开")
+        }
+
+        var wantedRun = RunCenter.Request(script: script, arguments: arguments, origin: .api)
+        wantedRun.caller = remote
+        switch await runs.start(wantedRun, waiting: body.isAsync ?? true ? 0 : maximumWait) {
+        case .going(let run, let isWaiting):
+            await history.log(.api, "运行 \(call)", person: remote)
+            let status: RunRecord.Outcome = isWaiting ? .waiting : .running
+            return .json(202, RunResult(ok: true, runId: run, script: script, status: status.rawValue))
+        case .finished(let report):
+            var result = RunResult(
+                ok: report.outcome == .success, runId: report.run, script: script, status: report.outcome.rawValue, exitCode: report.exitCode
+            )
+            guard report.exitCode != nil else {
+                await history.log(.api, "没能运行 \(call)：\(report.text)", person: remote)
+                result.error = report.text
+                return .json(409, result)
+            }
+            await history.log(.api, "运行 \(call)", person: remote)
+            result.output = report.output
+            if !report.errorOutput.isEmpty { result.errorOutput = report.errorOutput }
+            return .json(200, result)
         }
     }
 
